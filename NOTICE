@@ -1,0 +1,11 @@
+vdp-atlas-scraper
+Copyright 2026 Faturahman alfareza
+
+This project is modeled on and incorporates design patterns from:
+  arkadiyt/bounty-targets (https://github.com/arkadiyt/bounty-targets)
+  Copyright (c) Arkadiy Tetelman
+  Licensed under the MIT License
+
+This product depends on:
+  firecrawl-sdk (https://github.com/firecrawl/firecrawl-ruby)
+  Licensed under the MIT License
