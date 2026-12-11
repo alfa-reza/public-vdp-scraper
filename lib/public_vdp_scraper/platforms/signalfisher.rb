@@ -1,0 +1,110 @@
+# frozen_string_literal: true
+
+require "json"
+require "time"
+
+module PublicVdpScraper
+  module Platforms
+    # SignalFisher scrapes public engagements from the Bug Bounty CH successor.
+    # Port of the Go signalfisher module (slug "bugbountych").
+    class SignalFisher
+      def self.platform_name
+        "bugbountych"
+      end
+
+      # Fetches public engagements page by page (up to 100 pages), stopping
+      # after limit programs when limit > 0.
+      def scrape(limit: 0)
+        @http = HttpClient.new(pacing: 0.3)
+        today = Time.now.utc.strftime("%Y-%m-%d")
+        programs = []
+
+        seen_first = {}
+        (1..100).each do |page|
+          url = "https://api-hacker.signalfisher.com/public/engagements/list?page=#{page}"
+          begin
+            body, status = fetch(url)
+          rescue StandardError => e
+            raise "bugbountych: fetch engagements page #{page}: #{e.message}"
+          end
+          raise "bugbountych: fetch engagements page #{page}: status #{status}" unless status == 200
+
+          begin
+            dir = JSON.parse(body)
+          rescue JSON::ParserError => e
+            raise "bugbountych: decode engagements page #{page}: #{e.message}"
+          end
+
+          engagements = dir["engagements"] || []
+          break if engagements.empty?
+
+          first = engagements[0]
+          first_id = first.is_a?(Hash) ? first["id"].to_s : ""
+          break if seen_first[first_id]
+
+          seen_first[first_id] = true
+          engagements.each do |eng|
+            program = map_engagement(eng, today)
+            next if program.nil?
+
+            programs << program
+            return programs if limit.positive? && programs.length >= limit
+          end
+        end
+        programs
+      end
+
+      private
+
+      # Maps one engagement onto a Model.program hash, or nil when the
+      # engagement should be skipped (e.g. ended in the past).
+      def map_engagement(eng, today)
+        end_date_time = eng["endDateTime"].to_s
+        if end_date_time != ""
+          begin
+            end_time = Time.iso8601(end_date_time)
+          rescue ArgumentError
+            end_time = nil
+          end
+          return nil if end_time && end_time.utc < Time.now.utc
+        end
+
+        id = eng["id"].to_s
+        return nil if id.strip.empty?
+
+        Model.program(
+          id: "bbch-#{id}",
+          platform: "bugbountych",
+          name: eng["title"].to_s,
+          program_url: "https://app.signalfisher.com/public/engagement/list",
+          website: nil,
+          country_code: "CH",
+          country_basis: "platform",
+          offers_bounties: eng["type"] != 10,
+          reward_min: nil,
+          reward_max: nil,
+          reward_currency: nil,
+          safe_harbor: "unknown",
+          scope_in: [],
+          scope_out: [],
+          submission_state: submission_state_of(eng["state"]),
+          managed: true,
+          last_synced: today
+        )
+      end
+
+      def submission_state_of(state)
+        state == 1 ? "open" : "closed"
+      end
+
+      # GETs url through the paced client and returns [body, status];
+      # the caller decides how to treat non-200 statuses.
+      def fetch(url)
+        resp = @http.get(url, headers: { "Accept" => "application/json" })
+        [resp.body, resp.status]
+      end
+    end
+
+    PublicVdpScraper::Platforms.register(SignalFisher)
+  end
+end
