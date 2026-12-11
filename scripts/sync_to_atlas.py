@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Syncs staged platform JSON outputs to alfa-reza/vdp-atlas via lilac-pony.
+
+Features:
+- Sanity guard: refuses to overwrite a platform file if the new scrape is
+  empty or drops by >50% compared to the existing dataset.
+- Anti-churn: compares `programs` arrays ignoring `synced_at` so files with
+  identical data are not touched.
+- Safe auth: uses GIT_ASKPASS with GITHUB_TOKEN (never embeds tokens in URLs).
+- Auto-merge: opens a non-draft PR on sync/platforms and enables GitHub
+  auto-merge so changes land cleanly before the 00:00 UTC mirror job.
+"""
+import json
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+ATLAS_REPO = os.environ.get("ATLAS_REPO", "alfa-reza/vdp-atlas")
+SYNC_BRANCH = "sync/platforms"
+BOT_NAME = "lilac-pony"
+BOT_EMAIL = "235009506+lilac-pony@users.noreply.github.com"
+
+
+def gh_api(method: str, path: str, token: str, payload: dict | None = None) -> dict:
+    url = f"https://api.github.com{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw else {}
+
+
+def enable_auto_merge(pr_node_id: str, token: str) -> None:
+    query = """
+    mutation($prId: ID!) {
+      enablePullRequestAutoMerge(input: {pullRequestId: $prId, mergeMethod: SQUASH}) {
+        pullRequest { number }
+      }
+    }
+    """
+    try:
+        gh_api("POST", "/graphql", token, {"query": query, "variables": {"prId": pr_node_id}})
+    except urllib.error.HTTPError as e:
+        print(f"Note: could not enable auto-merge ({e.code}); PR remains open for manual merge.")
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: sync_to_atlas.py <staged_json_dir>", file=sys.stderr)
+        return 2
+
+    staged_dir = pathlib.Path(sys.argv[1])
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        print("ERROR: GITHUB_TOKEN is required to sync to vdp-atlas.", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = pathlib.Path(tmp)
+        askpass = tmp_path / "git-askpass.sh"
+        askpass.write_text("#!/bin/sh\necho \"$GITHUB_TOKEN\"\n", encoding="utf-8")
+        askpass.chmod(askpass.stat().st_mode | stat.S_IXUSR)
+
+        env = os.environ.copy()
+        env["GIT_ASKPASS"] = str(askpass)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+
+        repo_dir = tmp_path / "vdp-atlas"
+        subprocess.run(
+            ["git", "clone", "--depth=1", f"https://x-access-token@github.com/{ATLAS_REPO}.git", str(repo_dir)],
+            check=True,
+            env=env,
+        )
+
+        dest_dir = repo_dir / "data" / "platforms"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        updated = []
+        skipped_guard = []
+        for src in sorted(staged_dir.glob("*.json")):
+            new_doc = json.loads(src.read_text(encoding="utf-8"))
+            new_progs = new_doc.get("programs", [])
+            dst = dest_dir / src.name
+
+            if dst.is_file():
+                old_doc = json.loads(dst.read_text(encoding="utf-8"))
+                old_progs = old_doc.get("programs", []) if isinstance(old_doc, dict) else old_doc
+                if old_progs and (not new_progs or len(new_progs) < len(old_progs) * 0.5):
+                    skipped_guard.append(f"{src.stem} ({len(old_progs)} -> {len(new_progs)})")
+                    continue
+                if new_progs == old_progs:
+                    continue
+            elif not new_progs:
+                skipped_guard.append(f"{src.stem} (empty)")
+                continue
+
+            shutil.copy2(src, dst)
+            updated.append(f"{src.stem}: {len(new_progs)}")
+
+        if skipped_guard:
+            print("Sanity guard preserved existing data for:", ", ".join(skipped_guard))
+
+        if not updated:
+            print("No platform dataset changes detected; skipping PR.")
+            return 0
+
+        subprocess.run(["python3", "scripts/validate_platforms.py", "data"], cwd=repo_dir, check=True)
+
+        subprocess.run(["git", "config", "user.name", BOT_NAME], cwd=repo_dir, check=True)
+        subprocess.run(["git", "config", "user.email", BOT_EMAIL], cwd=repo_dir, check=True)
+        subprocess.run(["git", "checkout", "-B", SYNC_BRANCH], cwd=repo_dir, check=True)
+        subprocess.run(["git", "add", "data/platforms/"], cwd=repo_dir, check=True)
+
+        diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo_dir)
+        if diff.returncode == 0:
+            print("Nothing staged after git add; skipping PR.")
+            return 0
+
+        subprocess.run(
+            ["git", "commit", "-m", "chore(platforms): sync automated platform listings"],
+            cwd=repo_dir,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "push", "--force", "origin", SYNC_BRANCH],
+            cwd=repo_dir,
+            check=True,
+            env=env,
+        )
+
+        body = (
+            "Automated daily sync from `vdp-atlas-scraper`.\n\n"
+            "Updated platforms:\n" + "\n".join(f"- {u}" for u in updated)
+        )
+        if skipped_guard:
+            body += "\n\nPreserved existing data (sanity guard):\n" + "\n".join(f"- {s}" for s in skipped_guard)
+
+        owner = ATLAS_REPO.split("/")[0]
+        existing = gh_api("GET", f"/repos/{ATLAS_REPO}/pulls?head={owner}:{SYNC_BRANCH}&state=open", token)
+        if existing:
+            pr = existing[0]
+            gh_api("PATCH", f"/repos/{ATLAS_REPO}/pulls/{pr['number']}", token, {"body": body})
+            print(f"Updated PR #{pr['number']}: {pr['html_url']}")
+        else:
+            pr = gh_api(
+                "POST",
+                f"/repos/{ATLAS_REPO}/pulls",
+                token,
+                {
+                    "title": "chore(platforms): automated daily platform sync",
+                    "head": SYNC_BRANCH,
+                    "base": "main",
+                    "body": body,
+                    "draft": False,
+                },
+            )
+            print(f"Opened PR #{pr['number']}: {pr['html_url']}")
+        enable_auto_merge(pr["node_id"], token)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

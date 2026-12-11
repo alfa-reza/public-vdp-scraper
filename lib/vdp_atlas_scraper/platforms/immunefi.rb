@@ -80,8 +80,9 @@ module VdpAtlasScraper
             name: p["project"].to_s,
             program_url: "https://immunefi.com/bug-bounty/#{p['slug']}/information/",
             website: website,
-            country_code: Country.derive(targets),
+            country_code: Country.derive(targets, website: website),
             country_basis: "domain",
+            org_type: OrgType.derive(targets, website: website),
             offers_bounties: max_bounty.positive?,
             reward_min: nil,
             reward_max: reward_max,
@@ -89,8 +90,8 @@ module VdpAtlasScraper
             safe_harbor: safe_harbor,
             submission_state: state,
             managed: true,
-            scope_in: scope_in,
-            scope_out: []
+            scope_in_count: scope_in.length,
+            scope_out_count: 0
           )
           break if limit.positive? && programs.length >= limit
         end

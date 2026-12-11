@@ -16,6 +16,7 @@ end.parse!
 
 FileUtils.mkdir_p(options[:out])
 scrapers = options[:platform] == "all" ? VdpAtlasScraper::Platforms.all : [VdpAtlasScraper::Platforms.fetch(options[:platform])]
+synced_at = Time.now.utc.strftime("%Y-%m-%d")
 
 failures = []
 scrapers.each do |klass|
@@ -26,10 +27,9 @@ scrapers.each do |klass|
     failures << klass.platform_name
     next
   end
-  # Merge duplicates (same program found by two crawl paths): keep the
-  # record with more scope assets, then with reward data.
+  # Merge duplicates: keep the record with more scope assets, then reward data.
   programs = programs.group_by { |p| VdpAtlasScraper::Model.slugify(p["id"]) }.map do |_id, group|
-    group.max_by { |p| [(p["scope_in"] || []).length + (p["scope_out"] || []).length, p["reward_max"] ? 1 : 0] }
+    group.max_by { |p| [(p["scope_in_count"] || 0) + (p["scope_out_count"] || 0), p["reward_max"] ? 1 : 0] }
   end
   programs.each do |p|
     p["id"] = VdpAtlasScraper::Model.slugify(p["id"])
@@ -39,8 +39,14 @@ scrapers.each do |klass|
     end
   end
   programs.sort_by! { |p| p["id"] }
+  payload = {
+    "platform" => klass.platform_name,
+    "synced_at" => synced_at,
+    "programs" => programs
+  }
   path = File.join(options[:out], "#{klass.platform_name}.json")
-  File.write(path, JSON.pretty_generate(programs) + "\n")
+  File.write(path, JSON.pretty_generate(payload) + "\n")
   puts "#{klass.platform_name}: #{programs.length} programs -> #{path}"
 end
-exit(failures.empty? ? 0 : 1)
+
+abort("failed platforms: #{failures.join(', ')}") unless failures.empty?

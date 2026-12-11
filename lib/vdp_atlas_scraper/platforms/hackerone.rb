@@ -74,28 +74,28 @@ module VdpAtlasScraper
             warn "hackerone: skipping #{handle}: #{e.class}: #{e.message}"
             next
           end
-          website_raw = t["website"].to_s
-          domains = [website_raw]
-          in_scope.each { |a| domains << a["target"] }
+          website_raw = t["website"].to_s.strip
+          website = website_raw.empty? ? nil : website_raw
+          domains = in_scope.map { |a| a["target"] }
           r_min, r_max, r_curr = extract_rewards(t)
           Model.program(
             id: "h1-#{handle}",
             platform: "hackerone",
             name: t["name"].to_s,
             program_url: t["url"].to_s,
-            website: website_raw.empty? ? nil : website_raw,
-            country_code: Country.derive(domains),
+            website: website,
+            country_code: Country.derive(domains, website: website),
             country_basis: "domain",
+            org_type: OrgType.derive(domains, website: website),
             offers_bounties: t["offers_bounties"],
             reward_min: r_min,
             reward_max: r_max,
             reward_currency: r_curr,
             safe_harbor: "unknown",
-            scope_in: in_scope,
-            scope_out: out_scope,
+            scope_in_count: in_scope.length,
+            scope_out_count: out_scope.length,
             submission_state: t["submission_state"].to_s,
-            managed: t["triage_active"],
-            last_synced: today
+            managed: t["triage_active"]
           )
         end
       end

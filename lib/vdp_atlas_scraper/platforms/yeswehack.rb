@@ -56,40 +56,42 @@ module VdpAtlasScraper
                 "EUR"
               end
 
+            domains = []
+            scope_in_count = 0
+            (detail["scopes"] || []).each do |s|
+              target = s["scope"].to_s.strip
+              next if target.empty?
+
+              scope_in_count += 1
+              domains << target
+            end
+            scope_out_count = 0
+            (detail["out_of_scope"] || []).each do |s|
+              target = s.to_s.strip
+              next if target.empty?
+
+              scope_out_count += 1
+            end
+
             program = Model.program(
               id: "ywh-#{slug}",
               platform: "yeswehack",
               name: item["title"].to_s,
               program_url: "https://yeswehack.com/programs/#{slug}",
               website: nil,
+              country_code: Country.derive(domains),
               country_basis: "domain",
+              org_type: OrgType.derive(domains),
               offers_bounties: positive?(item["bounty_reward_max"]),
               reward_min: reward_min,
               reward_max: reward_max,
               reward_currency: reward_currency,
               safe_harbor: "unknown",
-              scope_in: [],
-              scope_out: [],
+              scope_in_count: scope_in_count,
+              scope_out_count: scope_out_count,
               submission_state: submission_state,
-              managed: item["managed"],
-              last_synced: today
+              managed: item["managed"]
             )
-
-            domains = []
-            (detail["scopes"] || []).each do |s|
-              target = s["scope"].to_s.strip
-              next if target.empty?
-
-              program["scope_in"] << Model.asset(target, s["scope_type"].to_s.strip)
-              domains << target
-            end
-            (detail["out_of_scope"] || []).each do |s|
-              target = s.to_s.strip
-              next if target.empty?
-
-              program["scope_out"] << Model.asset(target, "other")
-            end
-            program["country_code"] = Country.derive(domains)
 
             programs << program
             return programs if limit.positive? && programs.length >= limit

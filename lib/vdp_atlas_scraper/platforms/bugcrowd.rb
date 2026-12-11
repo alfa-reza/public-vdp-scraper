@@ -153,16 +153,16 @@ module VdpAtlasScraper
           website: nil,
           country_code: Country.derive(domains),
           country_basis: "domain",
+          org_type: OrgType.derive(domains),
           offers_bounties: offers,
           reward_min: reward_min,
           reward_max: reward_max,
           reward_currency: (reward_min.nil? && reward_max.nil?) ? nil : "USD",
           safe_harbor: safe_harbor((brief_obj["safeHarborStatus"] || {})["status"].to_s),
-          scope_in: scope_in,
-          scope_out: scope_out,
+          scope_in_count: scope_in.length,
+          scope_out_count: scope_out.length,
           submission_state: "open",
-          managed: true,
-          last_synced: today
+          managed: true
         )
       end
 

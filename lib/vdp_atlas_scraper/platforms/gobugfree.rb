@@ -139,16 +139,16 @@ module VdpAtlasScraper
           website: website,
           country_code: country_code,
           country_basis: country_basis(country_code),
+          org_type: OrgType.derive(in_scope.map { |a| a["target"] }, website: website),
           offers_bounties: bounty_offers,
           reward_min: nil,
           reward_max: reward_max,
           reward_currency: reward_currency,
           safe_harbor: "unknown",
-          scope_in: in_scope,
-          scope_out: out_scope,
+          scope_in_count: in_scope.length,
+          scope_out_count: out_scope.length,
           submission_state: submission_state,
-          managed: true,
-          last_synced: today
+          managed: true
         )
       end
 
