@@ -1,0 +1,295 @@
+# frozen_string_literal: true
+
+require "json"
+
+module VdpAtlasScraper
+  module Platforms
+    # Bugcrowd scrapes public bug-bounty and VDP engagements from bugcrowd.com.
+    class Bugcrowd
+      # The ResearcherEngagementBrief div carries data-api-endpoints before
+      # data-react-class, so match the whole opening tag first and extract
+      # the attribute from within it regardless of attribute order.
+      RESEARCHER_TAG_RE = /<div\b[^>]*data-react-class="ResearcherEngagementBrief"[^>]*>/
+      ENDPOINTS_ATTR_RE = /data-api-endpoints="([^"]*)"/
+      HTML_ENTITY_RE = /&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);/
+      HTML_ENTITIES = {
+        "quot" => '"',
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "apos" => "'",
+        "nbsp" => "\u00a0"
+      }.freeze
+
+      def self.platform_name
+        "bugcrowd"
+      end
+
+      # Fetches every bug-bounty engagement, stopping after limit
+      # programs when limit > 0. Programs whose pages or brief documents
+      # respond 403 are skipped.
+      def scrape(limit: 0)
+        @http = HttpClient.new
+        today = Time.now.utc.strftime("%Y-%m-%d")
+        programs = []
+        seen = {}
+
+        # Both public categories: paid bug bounty engagements and unpaid
+        # vulnerability disclosure engagements.
+        %w[bug_bounty vdp].each do |category|
+          page = 1
+          loop do
+            url = "https://bugcrowd.com/engagements.json?category=#{category}&sort_by=promoted&sort_direction=desc&page=#{page}"
+            body, status = fetch(url, "bugcrowd: fetch #{category} engagements page #{page}")
+            raise "bugcrowd: fetch #{category} engagements page #{page}: status #{status}" unless status == 200
+
+            begin
+              dir = JSON.parse(body)
+            rescue JSON::ParserError => e
+              raise "bugcrowd: decode #{category} engagements page #{page}: #{e.message}"
+            end
+            engagements = dir["engagements"] || []
+            break if engagements.empty?
+
+            engagements.each do |eng|
+              brief_url = eng["briefUrl"].to_s.strip
+              next if brief_url.empty? || seen[brief_url]
+
+              seen[brief_url] = true
+              program = begin
+                fetch_program(brief_url, today)
+              rescue StandardError => e
+                warn "bugcrowd: skipping #{brief_url}: #{e.class}: #{e.message}"
+                next
+              end
+              next if program.nil?
+
+              programs << program
+              return programs if limit.positive? && programs.length >= limit
+            end
+            page += 1
+          end
+        end
+        programs
+      end
+
+      private
+
+      # Fetches one engagement page and its brief document and maps it onto
+      # the normalized schema. Returns nil when either request answered
+      # 403, or when the engagement renders without a brief document.
+      def fetch_program(brief_url, today)
+        program_url =
+          if brief_url.start_with?("/")
+            "https://bugcrowd.com#{brief_url}"
+          else
+            "https://bugcrowd.com/#{brief_url}"
+          end
+
+        body, status = fetch(program_url, "bugcrowd: fetch program #{program_url}")
+        return nil if status == 403
+        raise "bugcrowd: fetch program #{program_url}: status #{status}" unless status == 200
+
+        endpoint = brief_endpoint(body)
+        # Some engagements render without a brief document; skip them.
+        return nil if endpoint.nil?
+
+        brief_url_json = brief_document_url(endpoint)
+
+        body, status = fetch(brief_url_json, "bugcrowd: fetch brief #{brief_url_json}")
+        return nil if status == 403
+        raise "bugcrowd: fetch brief #{brief_url_json}: status #{status}" unless status == 200
+
+        begin
+          brief = JSON.parse(body)
+        rescue JSON::ParserError => e
+          raise "bugcrowd: decode brief #{brief_url_json}: #{e.message}"
+        end
+
+        data = brief["data"] || {}
+        brief_obj = data["brief"] || {}
+
+        slug = slug_of(brief_url)
+        scope_in = []
+        scope_out = []
+        domains = []
+        reward_min = nil
+        reward_max = nil
+        offers = false
+        (data["scope"] || []).each do |group|
+          in_scope = group["inScope"] ? true : false
+          if in_scope
+            r_min, r_max = reward_range_of(group)
+            if r_min
+              reward_min = r_min if reward_min.nil? || r_min < reward_min
+              offers = true if r_min.positive?
+            end
+            if r_max
+              reward_max = r_max if reward_max.nil? || r_max > reward_max
+              offers = true if r_max.positive?
+            end
+          end
+          (group["targets"] || []).each do |t|
+            target = t["uri"].to_s
+            target = t["name"].to_s if target.empty?
+            target = t["ipAddress"].to_s if target.empty?
+            next if target.empty?
+
+            asset = Model.asset(target, t["category"].to_s.downcase)
+            if in_scope
+              scope_in << asset
+              domains << target
+            else
+              scope_out << asset
+            end
+          end
+        end
+
+        Model.program(
+          id: "bc-#{slug}",
+          platform: "bugcrowd",
+          name: brief_obj["name"].to_s,
+          program_url: program_url,
+          website: nil,
+          country_code: Country.derive(domains),
+          country_basis: "domain",
+          offers_bounties: offers,
+          reward_min: reward_min,
+          reward_max: reward_max,
+          reward_currency: (reward_min.nil? && reward_max.nil?) ? nil : "USD",
+          safe_harbor: safe_harbor((brief_obj["safeHarborStatus"] || {})["status"].to_s),
+          scope_in: scope_in,
+          scope_out: scope_out,
+          submission_state: "open",
+          managed: true,
+          last_synced: today
+        )
+      end
+
+      # Extracts engagementBriefApi.getBriefVersionDocument from the
+      # ResearcherEngagementBrief div's data-api-endpoints attribute.
+      # Returns nil on any failure (Go returns an error and the caller
+      # skips the engagement).
+      def brief_endpoint(html_str)
+        tag = html_str.to_s[RESEARCHER_TAG_RE]
+        return nil if tag.nil?
+
+        attr = tag[ENDPOINTS_ATTR_RE, 1]
+        return nil if attr.nil?
+
+        begin
+          endpoints = JSON.parse(html_unescape(attr))
+        rescue JSON::ParserError
+          return nil
+        end
+        doc = ((endpoints["engagementBriefApi"] || {})["getBriefVersionDocument"]).to_s
+        return nil if doc.strip.empty?
+
+        doc
+      end
+
+      # Builds the brief JSON URL from the endpoint path, which is returned
+      # with a leading slash and without the .json suffix.
+      def brief_document_url(endpoint)
+        if endpoint.start_with?("http://", "https://")
+          host = Country.host_of(endpoint)
+          unless host == "bugcrowd.com" || host.end_with?(".bugcrowd.com")
+            raise "bugcrowd: refusing brief endpoint on unexpected host: #{host}"
+          end
+
+          https = endpoint.sub(%r{\Ahttp://}, "https://")
+          return https if https.end_with?(".json")
+
+          return "#{https}.json"
+        end
+        p = endpoint.start_with?("/") ? endpoint[1..] : endpoint
+        p = p[0...-5] if p.end_with?(".json")
+        "https://bugcrowd.com/#{p}.json"
+      end
+
+      def safe_harbor(status)
+        case status.strip.downcase
+        when "full"
+          "stated"
+        when "partial"
+          "partial"
+        else
+          "unknown"
+        end
+      end
+
+      # path.Base(strings.TrimSuffix(briefURL, "/")) in Go.
+      def slug_of(brief_url)
+        s = brief_url.end_with?("/") ? brief_url[0...-1] : brief_url
+        return "." if s.empty?
+
+        s = s.sub(%r{/+\z}, "")
+        return "/" if s.empty?
+
+        s.split("/").last
+      end
+
+      # Extracts [min, max] payouts across all numeric tier hashes in
+      # rewardRangeData (ignoring non-object entries such as "programMax").
+      def reward_range_of(group)
+        data = group["rewardRangeData"]
+        return [nil, nil] unless data.is_a?(Hash)
+
+        mins = []
+        maxs = []
+        data.each_value do |raw|
+          next unless raw.is_a?(Hash)
+
+          mn = raw["min"]
+          mx = raw["max"]
+          mins << normalize_reward_num(mn) if mn.is_a?(Numeric) && mn.positive?
+          maxs << normalize_reward_num(mx) if mx.is_a?(Numeric) && mx.positive?
+        end
+        [mins.min, maxs.max]
+      end
+
+      def normalize_reward_num(val)
+        if val.is_a?(Float) && val.finite? && val == val.trunc
+          val.to_i
+        else
+          val
+        end
+      end
+
+      # Single-pass HTML entity unescape, mirroring Go's
+      # html.UnescapeString for the entities that occur in the
+      # HTML-escaped JSON attribute (&quot;, &amp;, numeric refs, ...).
+      def html_unescape(s)
+        s.gsub(HTML_ENTITY_RE) do |matched|
+          ent = Regexp.last_match(1)
+          if ent.start_with?("#x", "#X")
+            codepoint_char(ent[2..].to_i(16), matched)
+          elsif ent.start_with?("#")
+            codepoint_char(ent[1..].to_i(10), matched)
+          else
+            HTML_ENTITIES.fetch(ent, matched)
+          end
+        end
+      end
+
+      def codepoint_char(n, fallback)
+        return fallback if n <= 0 || n > 0x10FFFF
+
+        n.chr(Encoding::UTF_8)
+      rescue RangeError
+        fallback
+      end
+
+      # GETs url through the paced client and returns [body, status];
+      # the caller decides how to treat non-200 statuses.
+      def fetch(url, error_prefix)
+        resp = @http.get(url, headers: { "Accept" => "application/json, text/html;q=0.9" })
+        [resp.body, resp.status]
+      rescue StandardError => e
+        raise "#{error_prefix}: #{e.message}"
+      end
+    end
+
+    VdpAtlasScraper::Platforms.register(Bugcrowd)
+  end
+end
