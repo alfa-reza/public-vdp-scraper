@@ -51,6 +51,50 @@ module PublicVdpScraper
             return programs if limit.positive? && programs.length >= limit
           end
         end
+        programs.concat(firecrawl_bug_bounty_programs(today, limit))
+        programs
+      end
+
+      # The public API lists only vulnerability disclosure engagements.
+      # The rendered public list page also shows bug bounty programs;
+      # when FIRECRAWL_API_KEY is set, read them from that page.
+      def firecrawl_bug_bounty_programs(today, limit)
+        key = ENV["FIRECRAWL_API_KEY"].to_s.strip
+        return [] if key.empty?
+
+        require "firecrawl"
+        client = Firecrawl::Client.from_env
+        options = Firecrawl::Models::ScrapeOptions.new(
+          formats: ["markdown"], wait_for: 5000, proxy: "stealth"
+        )
+        doc = client.scrape("https://app.signalfisher.com/public/engagement/list", options)
+        md = doc.markdown.to_s
+        section = md.split("## Bug Bounty Programs").last.to_s
+        section = section.split("## Vulnerability Disclosure Programs").first.to_s
+
+        programs = []
+        section.scan(/^(.+)\n\nActive\n\nDetails\n\n\1\n\nActive\n\nDetails\n\nOrganization\n\n(.+)$/) do |name, _org|
+          programs << Model.program(
+            id: "bbch-#{Model.slugify(name)}",
+            platform: "bugbountych",
+            name: name.strip,
+            program_url: "https://app.signalfisher.com/public/engagement/list",
+            website: nil,
+            country_code: "CH",
+            country_basis: "platform",
+            offers_bounties: true,
+            reward_min: nil,
+            reward_max: nil,
+            reward_currency: nil,
+            safe_harbor: "unknown",
+            scope_in: [],
+            scope_out: [],
+            submission_state: "open",
+            managed: false,
+            last_synced: today
+          )
+          break if limit.positive? && programs.length >= limit
+        end
         programs
       end
 
