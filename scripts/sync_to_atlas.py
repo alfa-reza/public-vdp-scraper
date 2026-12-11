@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 ATLAS_REPO = os.environ.get("ATLAS_REPO", "alfa-reza/vdp-atlas")
-SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "main").strip() or "main"
+SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "sync/platforms").strip() or "sync/platforms"
 BOT_NAME = "lilac-pony"
 BOT_EMAIL = "235009506+lilac-pony@users.noreply.github.com"
 
