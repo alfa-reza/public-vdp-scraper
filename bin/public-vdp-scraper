@@ -1,0 +1,41 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "optparse"
+require "json"
+require "fileutils"
+require_relative "../lib/public_vdp_scraper"
+
+options = { platform: "all", out: ".", limit: 0 }
+OptionParser.new do |opts|
+  opts.banner = "Usage: public-vdp-scraper [options]"
+  opts.on("-p", "--platform NAME", "Platform to scrape, or all") { |v| options[:platform] = v }
+  opts.on("-o", "--out DIR", "Output directory for <platform>.json files") { |v| options[:out] = v }
+  opts.on("-l", "--limit N", Integer, "Limit programs per platform (0 = all)") { |v| options[:limit] = v }
+end.parse!
+
+FileUtils.mkdir_p(options[:out])
+scrapers = options[:platform] == "all" ? PublicVdpScraper::Platforms.all : [PublicVdpScraper::Platforms.fetch(options[:platform])]
+
+failures = []
+scrapers.each do |klass|
+  begin
+    programs = klass.new.scrape(limit: options[:limit])
+  rescue StandardError => e
+    warn "#{klass.platform_name}: #{e.class}: #{e.message}"
+    failures << klass.platform_name
+    next
+  end
+  programs.each do |p|
+    p["id"] = PublicVdpScraper::Model.slugify(p["id"])
+    %w[reward_min reward_max].each do |k|
+      v = p[k]
+      p[k] = v.to_i if v.is_a?(Float) && v == v.to_i
+    end
+  end
+  programs.sort_by! { |p| p["id"] }
+  path = File.join(options[:out], "#{klass.platform_name}.json")
+  File.write(path, JSON.pretty_generate(programs) + "\n")
+  puts "#{klass.platform_name}: #{programs.length} programs -> #{path}"
+end
+exit(failures.empty? ? 0 : 1)
