@@ -21,8 +21,11 @@ import tempfile
 import urllib.error
 import urllib.request
 
+from datetime import datetime, timezone
+
 ATLAS_REPO = os.environ.get("ATLAS_REPO", "alfa-reza/vdp-atlas")
-SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "sync/platforms").strip() or "sync/platforms"
+SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "main").strip() or "main"
+SYNC_TRIGGER = os.environ.get("SYNC_TRIGGER", "scheduled").strip() or "scheduled"
 BOT_NAME = "lilac-pony"
 BOT_EMAIL = "235009506+lilac-pony@users.noreply.github.com"
 
@@ -133,8 +136,10 @@ def main() -> int:
             print("Nothing staged after git add; skipping sync.")
             return 0
 
+        sync_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        commit_msg = f"chore(platforms): sync automated platform listings ({sync_date}, {SYNC_TRIGGER})"
         subprocess.run(
-            ["git", "commit", "-m", "chore(platforms): sync automated platform listings"],
+            ["git", "commit", "-m", commit_msg],
             cwd=repo_dir,
             check=True,
         )
