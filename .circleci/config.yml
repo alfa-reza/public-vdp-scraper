@@ -1,5 +1,10 @@
 version: 2.1
 
+parameters:
+  run_sync:
+    type: boolean
+    default: false
+
 jobs:
   lint-and-test:
     docker:
@@ -81,8 +86,14 @@ jobs:
 
 workflows:
   ci:
+    when:
+      not: << pipeline.parameters.run_sync >>
     jobs:
       - lint-and-test
+  manual-platform-sync:
+    when: << pipeline.parameters.run_sync >>
+    jobs:
+      - platform-sync
   daily-platform-sync:
     triggers:
       - schedule:
