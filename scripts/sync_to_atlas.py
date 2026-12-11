@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 ATLAS_REPO = os.environ.get("ATLAS_REPO", "alfa-reza/vdp-atlas")
-SYNC_BRANCH = "sync/platforms"
+SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "main").strip() or "main"
 BOT_NAME = "lilac-pony"
 BOT_EMAIL = "235009506+lilac-pony@users.noreply.github.com"
 
@@ -124,12 +124,13 @@ def main() -> int:
 
         subprocess.run(["git", "config", "user.name", BOT_NAME], cwd=repo_dir, check=True)
         subprocess.run(["git", "config", "user.email", BOT_EMAIL], cwd=repo_dir, check=True)
-        subprocess.run(["git", "checkout", "-B", SYNC_BRANCH], cwd=repo_dir, check=True)
+        if SYNC_BRANCH != "main":
+            subprocess.run(["git", "checkout", "-B", SYNC_BRANCH], cwd=repo_dir, check=True)
         subprocess.run(["git", "add", "data/platforms/"], cwd=repo_dir, check=True)
 
         diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo_dir)
         if diff.returncode == 0:
-            print("Nothing staged after git add; skipping PR.")
+            print("Nothing staged after git add; skipping sync.")
             return 0
 
         subprocess.run(
@@ -137,6 +138,23 @@ def main() -> int:
             cwd=repo_dir,
             check=True,
         )
+
+        if SYNC_BRANCH == "main":
+            subprocess.run(
+                ["git", "pull", "--rebase", "origin", "main"],
+                cwd=repo_dir,
+                check=True,
+                env=env,
+            )
+            subprocess.run(
+                ["git", "push", "origin", "main"],
+                cwd=repo_dir,
+                check=True,
+                env=env,
+            )
+            print(f"Pushed updated platform datasets directly to {ATLAS_REPO}@main.")
+            return 0
+
         subprocess.run(
             ["git", "push", "--force", "origin", SYNC_BRANCH],
             cwd=repo_dir,
