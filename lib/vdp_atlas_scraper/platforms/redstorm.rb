@@ -56,7 +56,7 @@ module VdpAtlasScraper
         scope_out = assets(section(md, ["### Out-of-Scope", "### Out of Scope"]))
         targets = scope_in.map { |a| a["target"] }
         website = targets.find { |t| t.start_with?("http") }
-        cc = Country.derive(targets)
+        cc = Country.derive(targets, website: website)
         basis = "domain"
         if cc == "GLOBAL"
           cc = "ID"
@@ -70,10 +70,11 @@ module VdpAtlasScraper
           website: website,
           country_code: cc,
           country_basis: basis,
+          org_type: OrgType.derive(targets, website: website),
           offers_bounties: false,
           safe_harbor: "unknown",
-          scope_in: scope_in,
-          scope_out: scope_out,
+          scope_in_count: scope_in.length,
+          scope_out_count: scope_out.length,
           submission_state: "open",
           managed: true
         )

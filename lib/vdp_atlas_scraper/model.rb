@@ -1,14 +1,13 @@
 # frozen_string_literal: true
 
-
 module VdpAtlasScraper
-  # Normalized platform program record. Field names match the VDP Atlas
-  # platform dataset schema (data/platforms/<platform>.json).
+  # Normalized compact platform program record matching VDP Atlas
+  # schema/platforms.schema.json (data/platforms/<platform>.json).
   module Model
     FIELDS = %w[
-      id platform name program_url website country_code country_basis
+      id platform name program_url website country_code country_basis org_type
       offers_bounties reward_min reward_max reward_currency safe_harbor
-      scope_in scope_out submission_state managed last_synced
+      scope_in_count scope_out_count submission_state managed
     ].freeze
 
     def self.program(**attrs)
@@ -16,11 +15,11 @@ module VdpAtlasScraper
       FIELDS.each { |f| record[f] = attrs[f.to_sym] }
       record["offers_bounties"] = !!record["offers_bounties"]
       record["managed"] = !!record["managed"]
+      record["org_type"] ||= "unknown"
       record["safe_harbor"] ||= "unknown"
       record["submission_state"] ||= "open"
-      record["scope_in"] ||= []
-      record["scope_out"] ||= []
-      record["last_synced"] ||= Time.now.utc.strftime("%Y-%m-%d")
+      record["scope_in_count"] = (record["scope_in_count"] || 0).to_i
+      record["scope_out_count"] = (record["scope_out_count"] || 0).to_i
       %w[reward_min reward_max].each do |k|
         v = record[k]
         record[k] = v.to_i if v.is_a?(Float) && v == v.to_i

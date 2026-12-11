@@ -153,7 +153,8 @@ module VdpAtlasScraper
         reward_currency = nil unless offers
 
         targets = scope_in.map { |a| a["target"] }
-        country_code = Country.derive(targets)
+        website = derive_website(scope_in)
+        country_code = Country.derive(targets, website: website)
         country_basis = "domain"
         if country_code == "GLOBAL"
           country_code = "VN"
@@ -165,19 +166,19 @@ module VdpAtlasScraper
           platform: "whitehub",
           name: name,
           program_url: detail_url,
-          website: derive_website(scope_in),
+          website: website,
           country_code: country_code,
           country_basis: country_basis,
+          org_type: OrgType.derive(targets, website: website),
           offers_bounties: offers,
           reward_min: nil,
           reward_max: reward_max,
           reward_currency: reward_currency,
           safe_harbor: "unknown",
-          scope_in: scope_in,
-          scope_out: scope_out,
+          scope_in_count: scope_in.length,
+          scope_out_count: scope_out.length,
           submission_state: "open",
-          managed: true,
-          last_synced: today
+          managed: true
         )
       end
 

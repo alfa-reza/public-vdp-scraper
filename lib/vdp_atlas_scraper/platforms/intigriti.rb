@@ -161,6 +161,7 @@ module VdpAtlasScraper
           website: nil,
           country_code: Country.derive(domains),
           country_basis: "domain",
+          org_type: OrgType.derive(domains),
           offers_bounties: max_value.positive?,
           reward_min: reward_min,
           reward_max: reward_max,
@@ -168,8 +169,8 @@ module VdpAtlasScraper
           safe_harbor: "unknown",
           submission_state: "open",
           managed: false,
-          scope_in: scope_in,
-          scope_out: scope_out
+          scope_in_count: scope_in.length,
+          scope_out_count: scope_out.length
         )
       end
 

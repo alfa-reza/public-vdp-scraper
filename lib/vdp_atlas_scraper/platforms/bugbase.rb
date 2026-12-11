@@ -141,7 +141,7 @@ module VdpAtlasScraper
 
         offers, reward_min, reward_max, currency = bounty_info(parsed)
 
-        derived = Country.derive(domains)
+        derived = Country.derive(domains, website: website)
         country_code = derived
         country_basis = "domain"
         if country_code == "GLOBAL"
@@ -157,16 +157,16 @@ module VdpAtlasScraper
           website: website,
           country_code: country_code,
           country_basis: country_basis,
+          org_type: OrgType.derive(domains, website: website),
           offers_bounties: offers,
           reward_min: reward_min,
           reward_max: reward_max,
           reward_currency: currency,
           safe_harbor: "unknown",
-          scope_in: scope_in,
-          scope_out: scope_out,
+          scope_in_count: scope_in.length,
+          scope_out_count: scope_out.length,
           submission_state: "open",
-          managed: parsed[:is_managed],
-          last_synced: today
+          managed: parsed[:is_managed]
         )
       end
 

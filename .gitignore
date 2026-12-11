@@ -3,3 +3,6 @@ tracks/
 vendor/bundle/
 .env
 
+
+__pycache__/
+*.pyc

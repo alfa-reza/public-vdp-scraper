@@ -1,0 +1,94 @@
+version: 2.1
+
+jobs:
+  lint-and-test:
+    docker:
+      - image: cimg/ruby:3.4
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - v1-gems-{{ checksum "Gemfile.lock" }}
+            - v1-gems-
+      - run:
+          name: Install Ruby dependencies
+          command: bundle check || bundle install --jobs=4 --retry=3
+      - save_cache:
+          key: v1-gems-{{ checksum "Gemfile.lock" }}
+          paths:
+            - vendor/bundle
+      - run:
+          name: Ruby syntax and classifier checks
+          command: |
+            ruby -c bin/vdp-atlas-scraper lib/vdp_atlas_scraper.rb lib/vdp_atlas_scraper/*.rb lib/vdp_atlas_scraper/platforms/*.rb
+            bundle exec ruby -Ilib -rvdp_atlas_scraper -e '
+              raise "country fail 1" unless VdpAtlasScraper::Country.derive(["sub.example.de"], website: "https://example.com") == "GLOBAL"
+              raise "country fail 2" unless VdpAtlasScraper::Country.derive(["example.io"]) == "GLOBAL"
+              raise "country fail 3" unless VdpAtlasScraper::Country.derive(["example.co.id"]) == "ID"
+              raise "country fail 4" unless VdpAtlasScraper::Country.derive(["com.trendyol.go"]) == "GLOBAL"
+              raise "org fail 1" unless VdpAtlasScraper::OrgType.derive([], website: "https://kominfo.go.id") == "government"
+              raise "org fail 2" unless VdpAtlasScraper::OrgType.derive([], website: "https://www.admin.ch") == "government"
+              raise "org fail 3" unless VdpAtlasScraper::OrgType.derive([], website: "https://gov.il") == "government"
+              raise "org fail 4" unless VdpAtlasScraper::OrgType.derive([], website: "https://ugm.ac.id") == "education"
+              raise "org fail 5" unless VdpAtlasScraper::OrgType.derive([], website: "https://easy.ac") == "unknown"
+              puts "Classifier checks OK"
+            '
+
+  platform-sync:
+    docker:
+      - image: cimg/ruby:3.4
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - v1-gems-{{ checksum "Gemfile.lock" }}
+            - v1-gems-
+      - run:
+          name: Install Ruby dependencies
+          command: bundle check || bundle install --jobs=4 --retry=3
+      - save_cache:
+          key: v1-gems-{{ checksum "Gemfile.lock" }}
+          paths:
+            - vendor/bundle
+      - run:
+          name: Scrape platforms
+          no_output_timeout: 20m
+          command: |
+            mkdir -p /tmp/platforms-out
+            if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
+              echo "WARNING: FIRECRAWL_API_KEY is unset; skipping secuna, redstorm, and bugbountych paid enrichment."
+              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi gobugfree whitehub bugbase"
+            else
+              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase redstorm secuna"
+            fi
+            FAILED=""
+            for p in $PLATFORMS; do
+              echo "[$(date -u +%H:%M:%S)] Scraping $p..."
+              if ! bundle exec ruby bin/vdp-atlas-scraper --platform "$p" --out /tmp/platforms-out; then
+                echo "WARNING: $p failed; existing data in vdp-atlas will be preserved."
+                FAILED="$FAILED $p"
+              fi
+            done
+            echo "Failed platforms:${FAILED:- none}"
+            COUNT=$(find /tmp/platforms-out -maxdepth 1 -name '*.json' | wc -l)
+            if [ "$COUNT" -eq 0 ]; then
+              echo "ERROR: zero platforms succeeded."
+              exit 1
+            fi
+      - run:
+          name: Validate, sync to alfa-reza/vdp-atlas, and open PR
+          command: python3 scripts/sync_to_atlas.py /tmp/platforms-out
+
+workflows:
+  ci:
+    jobs:
+      - lint-and-test
+  daily-platform-sync:
+    triggers:
+      - schedule:
+          cron: "5 21 * * *"
+          filters:
+            branches:
+              only: main
+    jobs:
+      - platform-sync

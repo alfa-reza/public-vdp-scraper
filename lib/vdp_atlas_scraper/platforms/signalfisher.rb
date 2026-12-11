@@ -82,16 +82,16 @@ module VdpAtlasScraper
             website: nil,
             country_code: "CH",
             country_basis: "platform",
+            org_type: "unknown",
             offers_bounties: true,
             reward_min: nil,
             reward_max: nil,
             reward_currency: nil,
             safe_harbor: "unknown",
-            scope_in: [],
-            scope_out: [],
+            scope_in_count: 0,
+            scope_out_count: 0,
             submission_state: "open",
-            managed: false,
-            last_synced: today
+            managed: false
           )
           break if limit.positive? && programs.length >= limit
         end
@@ -124,16 +124,16 @@ module VdpAtlasScraper
           website: nil,
           country_code: "CH",
           country_basis: "platform",
+          org_type: "unknown",
           offers_bounties: eng["type"] != 10,
           reward_min: nil,
           reward_max: nil,
           reward_currency: nil,
           safe_harbor: "unknown",
-          scope_in: [],
-          scope_out: [],
+          scope_in_count: 0,
+          scope_out_count: 0,
           submission_state: submission_state_of(eng["state"]),
-          managed: true,
-          last_synced: today
+          managed: true
         )
       end
 
