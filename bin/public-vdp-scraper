@@ -26,6 +26,11 @@ scrapers.each do |klass|
     failures << klass.platform_name
     next
   end
+  # Merge duplicates (same program found by two crawl paths): keep the
+  # record with more scope assets, then with reward data.
+  programs = programs.group_by { |p| PublicVdpScraper::Model.slugify(p["id"]) }.map do |_id, group|
+    group.max_by { |p| [(p["scope_in"] || []).length + (p["scope_out"] || []).length, p["reward_max"] ? 1 : 0] }
+  end
   programs.each do |p|
     p["id"] = PublicVdpScraper::Model.slugify(p["id"])
     %w[reward_min reward_max].each do |k|
