@@ -15,11 +15,13 @@ helpers, and a small CLI.
 
 HackerOne, Bugcrowd (bug bounty and VDP categories), Intigriti,
 YesWeHack, Immunefi, Bug Bounty CH (SignalFisher), GoBugFree, WhiteHub,
-Bugbase, and RedStorm.
+Bugbase, RedStorm, and Secuna.
 
-RedStorm sits behind a Cloudflare bot check, so its pages are fetched
-through the [Firecrawl](https://docs.firecrawl.dev/sdks/ruby) Ruby SDK
-with the stealth proxy when `FIRECRAWL_API_KEY` is set.
+RedStorm sits behind a Cloudflare bot check and Secuna pages are
+JS-rendered, so both are fetched through the
+[Firecrawl](https://docs.firecrawl.dev/sdks/ruby) Ruby SDK with the
+stealth proxy when `FIRECRAWL_API_KEY` is set. SignalFisher uses the
+same key to also list bug bounty programs that its public API omits.
 
 ## Usage
 
