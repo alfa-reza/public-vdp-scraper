@@ -28,7 +28,7 @@ module PublicVdpScraper
           end_date = p["endDate"].to_s
           unless end_date.empty?
             begin
-              end_time = Time.rfc3339(end_date)
+              end_time = Time.parse(end_date)
               next if end_time < now
             rescue ArgumentError
               # Go ignores unparseable dates (only skips when the parsed
