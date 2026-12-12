@@ -130,6 +130,12 @@ def sync_staged_files(staged_dir: pathlib.Path, dest_dir: pathlib.Path) -> tuple
         dst.write_text(json.dumps(new_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         updated.append(f"{src.stem}: {len(new_progs)}")
 
+    # Retire legacy monolithic hackerone.json once hackerone-hosted.json is in place.
+    legacy_h1 = dest_dir / "hackerone.json"
+    if legacy_h1.is_file() and (dest_dir / "hackerone-hosted.json").is_file():
+        legacy_h1.unlink()
+        updated.append("hackerone: removed legacy file (migrated to hackerone-hosted)")
+
     return updated, unchanged, skipped_guard
 
 
@@ -183,7 +189,7 @@ def main() -> int:
         subprocess.run(["git", "config", "user.email", BOT_EMAIL], cwd=repo_dir, check=True)
         if SYNC_BRANCH != "main":
             subprocess.run(["git", "checkout", "-B", SYNC_BRANCH], cwd=repo_dir, check=True)
-        subprocess.run(["git", "add", "data/platforms/"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "add", "-A", "data/platforms/"], cwd=repo_dir, check=True)
 
         diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo_dir)
         if diff.returncode == 0:

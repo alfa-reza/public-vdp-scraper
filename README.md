@@ -22,7 +22,8 @@ Collects public program metadata and produces normalized JSON datasets for autom
 | [Bug Bounty CH / SignalFisher](https://app.signalfisher.com/public/engagement/list) | `bugbountych` | Optional |
 | [GoBugFree](https://gobugfree.com/programs) | `gobugfree` | — |
 | [HackenProof](https://hackenproof.com/programs) | `hackenproof` | — |
-| [HackerOne](https://hackerone.com/directory/programs) | `hackerone` | — |
+| [HackerOne (External Directory)](https://hackerone.com/directory/programs) | `hackerone-external` | — |
+| [HackerOne (Hosted)](https://hackerone.com/directory/programs) | `hackerone-hosted` | — |
 | [Immunefi](https://immunefi.com/bug-bounty/) | `immunefi` | — |
 | [Intigriti](https://www.intigriti.com/programs) | `intigriti` | — |
 | [IssueHunt](https://issuehunt.io/programs) | `issuehunt` | — |

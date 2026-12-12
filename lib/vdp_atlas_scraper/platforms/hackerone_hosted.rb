@@ -1,0 +1,189 @@
+# frozen_string_literal: true
+
+module VdpAtlasScraper
+  module Platforms
+    # HackerOne (Hosted): programs genuinely hosted on HackerOne with
+    # open or paused submission state (excluding disabled, sandboxed,
+    # soft-launched, and external directory profiles).
+    class HackerOneHosted
+      include VdpAtlasScraper::HackerOneBase
+
+      DIRECTORY_QUERY = <<~GRAPHQL
+        query($after: String) {
+          teams(first: 50, after: $after, secure_order_by: {started_accepting_at: {_direction: DESC}}, where: {
+            _and: [
+              { _or: [{ submission_state: { _eq: open } }, { submission_state: { _eq: paused } }] },
+              { _not: { external_program: {} } },
+              { state: { _neq: sandboxed } },
+              { state: { _neq: soft_launched } }
+            ]
+          }) {
+            pageInfo { endCursor, hasNextPage },
+            nodes {
+              handle, id, name, offers_bounties, submission_state, state, triage_active, url, website,
+              base_bounty, currency,
+              external_program { id },
+              bounty_table {
+                bounty_table_rows {
+                  nodes { low, medium, high, critical }
+                }
+              }
+            }
+          }
+        }
+      GRAPHQL
+
+      PROGRAM_QUERY = <<~GRAPHQL
+        query($handle: String!, $after: String) {
+          team(handle: $handle) {
+            structured_scopes(first: 100, after: $after, archived: false) {
+              pageInfo { endCursor, hasNextPage },
+              nodes {
+                asset_identifier, asset_type, eligible_for_bounty, eligible_for_submission
+              }
+            }
+          }
+        }
+      GRAPHQL
+
+      ALLOWED_STATES = %w[open paused].freeze
+      EXCLUDED_TEAM_STATES = %w[sandboxed soft_launched].freeze
+
+      def self.platform_name
+        "hackerone-hosted"
+      end
+
+      def scrape(limit: 0)
+        @failed_ids = []
+        new_session
+        teams = fetch_directory(DIRECTORY_QUERY)
+        raise "hackerone-hosted: no programs found" if teams.empty?
+
+        programs = []
+        seen_pids = {}
+
+        teams.each do |t|
+          next unless t.is_a?(Hash)
+          next unless t["external_program"].nil?
+          next if EXCLUDED_TEAM_STATES.include?(t["state"].to_s.strip.downcase)
+
+          sub_state = t["submission_state"].to_s.strip.downcase
+          next unless ALLOWED_STATES.include?(sub_state)
+
+          handle = t["handle"].to_s.strip
+          next if handle.empty?
+
+          gid_num = numeric_gid(t["id"])
+          pid = gid_num.positive? ? "h1-hosted-#{gid_num}" : Model.slugify("h1-hosted-#{handle}")
+          next if seen_pids[pid]
+
+          begin
+            in_scope, out_scope = scopes(handle)
+          rescue StandardError => e
+            @failed_ids << pid
+            warn "hackerone-hosted: skipping #{handle}: #{e.class}: #{e.message}"
+            next
+          end
+
+          seen_pids[pid] = true
+          website = normalize_http_url(t["website"])
+          domains = in_scope.map { |a| a["target"] }
+          r_min, r_max, r_curr = extract_rewards(t)
+          program_url = normalize_http_url(t["url"]) || "https://hackerone.com/#{handle}"
+
+          programs << Model.program(
+            id: pid,
+            platform: self.class.platform_name,
+            name: t["name"].to_s.strip.empty? ? handle : t["name"].to_s.strip,
+            program_url: program_url,
+            website: website,
+            country_code: Country.derive(domains, website: website),
+            country_basis: "domain",
+            org_type: OrgType.derive(domains, website: website),
+            offers_bounties: t["offers_bounties"],
+            reward_min: r_min,
+            reward_max: r_max,
+            reward_currency: r_curr,
+            safe_harbor: "unknown",
+            scope_in_count: in_scope.length,
+            scope_out_count: out_scope.length,
+            submission_state: sub_state,
+            managed: t["triage_active"]
+          )
+
+          break if limit.positive? && programs.length >= limit
+        end
+
+        programs
+      end
+
+      private
+
+      def extract_rewards(team)
+        vals = []
+        base = team["base_bounty"]
+        vals << base if base.is_a?(Numeric) && base.positive?
+
+        rows = team.dig("bounty_table", "bounty_table_rows", "nodes") || []
+        rows.each do |row|
+          next unless row.is_a?(Hash)
+
+          %w[low medium high critical].each do |tier|
+            v = row[tier]
+            vals << v if v.is_a?(Numeric) && v.positive?
+          end
+        end
+
+        return [nil, nil, nil] if vals.empty?
+
+        curr = team["currency"].to_s.strip.upcase
+        curr = "USD" if curr.empty?
+        [vals.min, vals.max, curr]
+      end
+
+      def scopes(handle)
+        in_scope = []
+        out_scope = []
+        seen = {}
+        after = nil
+        loop do
+          data = graphql(PROGRAM_QUERY, { "handle" => handle, "after" => after })
+          node = (((data || {})["team"] || {})["structured_scopes"] || {})
+          (node["nodes"] || []).each do |n|
+            target = n["asset_identifier"].to_s.strip
+            type = n["asset_type"].to_s.downcase.strip
+            next if target.empty? || type.empty?
+
+            asset = Model.asset(target, type)
+            key = [asset["target"], asset["type"]]
+            next if seen[key]
+
+            seen[key] = true
+            if n["eligible_for_submission"]
+              in_scope << asset
+            else
+              out_scope << asset
+            end
+          end
+          page_info = node["pageInfo"] || {}
+          end_cursor = page_info["endCursor"]
+          break if !page_info["hasNextPage"] || end_cursor.nil? || (!after.nil? && end_cursor == after)
+
+          after = end_cursor
+        end
+        sort_assets(in_scope)
+        sort_assets(out_scope)
+        [in_scope, out_scope]
+      end
+
+      def sort_assets(assets)
+        assets.sort! do |a, b|
+          cmp = a["target"].to_s <=> b["target"].to_s
+          cmp.zero? ? (a["type"].to_s <=> b["type"].to_s) : cmp
+        end
+      end
+    end
+
+    register(HackerOneHosted)
+  end
+end

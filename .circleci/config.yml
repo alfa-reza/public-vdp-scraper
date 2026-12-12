@@ -61,9 +61,9 @@ jobs:
             mkdir -p /tmp/platforms-out
             if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
               echo "WARNING: FIRECRAWL_API_KEY is unset; skipping secuna, redstorm, and bugbountych paid enrichment."
-              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt"
+              PLATFORMS="hackerone-hosted hackerone-external bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt"
             else
-              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt redstorm secuna"
+              PLATFORMS="hackerone-hosted hackerone-external bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt redstorm secuna"
             fi
             FAILED=""
             for p in $PLATFORMS; do

@@ -968,4 +968,292 @@ class TestScraperRegressions < Minitest::Test
       VdpAtlasScraper::Platforms::Issuehunt.new(http: failing_http).scrape
     end
   end
+
+  def test_hackerone_hosted_includes_open_and_paused_and_excludes_external_disabled
+    stub_http = Object.new
+    dir_html = '<meta name="csrf-token" content="test-csrf">'
+
+    gid_open = "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpCdWdCb3VudHlQcm9ncmFtLzEwMQ=="
+    gid_paused = "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpWdWxuZXJhYmlsaXR5RGlzY2xvc3VyZVByb2dyYW0vMTAy"
+    gid_disabled = "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvMTAz"
+    gid_broken = "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvMTA0"
+    gid_ext = "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvMTA1"
+
+    dir_payload = {
+      "data" => {
+        "teams" => {
+          "pageInfo" => { "endCursor" => nil, "hasNextPage" => false },
+          "nodes" => [
+            {
+              "handle" => "acme",
+              "id" => gid_open,
+              "name" => "Acme Bounty",
+              "offers_bounties" => true,
+              "submission_state" => "open",
+              "state" => "public_mode",
+              "triage_active" => true,
+              "url" => "https://hackerone.com/acme",
+              "website" => "https://acme.example.com",
+              "base_bounty" => 500,
+              "currency" => "USD",
+              "external_program" => nil,
+              "bounty_table" => {
+                "bounty_table_rows" => {
+                  "nodes" => [{ "low" => 500, "medium" => 1500, "high" => 5000, "critical" => 10_000 }]
+                }
+              }
+            },
+            {
+              "handle" => "paused_gov",
+              "id" => gid_paused,
+              "name" => "Paused Gov VDP",
+              "offers_bounties" => false,
+              "submission_state" => "paused",
+              "state" => "public_mode",
+              "triage_active" => false,
+              "url" => "https://hackerone.com/paused_gov",
+              "website" => "https://security.agency.gov",
+              "base_bounty" => nil,
+              "currency" => nil,
+              "external_program" => nil,
+              "bounty_table" => nil
+            },
+            {
+              "handle" => "disabled_prog",
+              "id" => gid_disabled,
+              "name" => "Disabled Program",
+              "offers_bounties" => false,
+              "submission_state" => "disabled",
+              "state" => "public_mode",
+              "external_program" => nil
+            },
+            {
+              "handle" => "soft_prog",
+              "id" => "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvMTA2",
+              "name" => "Soft Launched",
+              "offers_bounties" => nil,
+              "submission_state" => nil,
+              "state" => "soft_launched",
+              "external_program" => nil
+            },
+            {
+              "handle" => "ext_leak",
+              "id" => gid_ext,
+              "name" => "External Leak",
+              "submission_state" => "open",
+              "state" => "public_mode",
+              "external_program" => { "id" => "ext-1" }
+            },
+            {
+              "handle" => "broken_scope",
+              "id" => gid_broken,
+              "name" => "Broken Scope Program",
+              "offers_bounties" => false,
+              "submission_state" => "open",
+              "state" => "public_mode",
+              "triage_active" => false,
+              "url" => "https://hackerone.com/broken_scope",
+              "website" => "https://broken.example",
+              "external_program" => nil
+            }
+          ]
+        }
+      }
+    }.to_json
+
+    acme_scopes = {
+      "data" => {
+        "team" => {
+          "structured_scopes" => {
+            "pageInfo" => { "endCursor" => nil, "hasNextPage" => false },
+            "nodes" => [
+              { "asset_identifier" => "app.acme.example.com", "asset_type" => "URL", "eligible_for_submission" => true },
+              { "asset_identifier" => "legacy.acme.example.com", "asset_type" => "URL", "eligible_for_submission" => false }
+            ]
+          }
+        }
+      }
+    }.to_json
+
+    paused_scopes = {
+      "data" => {
+        "team" => {
+          "structured_scopes" => {
+            "pageInfo" => { "endCursor" => nil, "hasNextPage" => false },
+            "nodes" => [
+              { "asset_identifier" => "portal.agency.gov", "asset_type" => "URL", "eligible_for_submission" => true }
+            ]
+          }
+        }
+      }
+    }.to_json
+
+    stub_http.define_singleton_method(:get) do |url|
+      raise "unexpected GET #{url}" unless url == "https://hackerone.com/directory/programs"
+
+      VdpAtlasScraper::HttpClient::Response.new(200, dir_html, {})
+    end
+
+    queries = []
+    stub_http.define_singleton_method(:post_json) do |_url, payload, headers: {}|
+      raise "missing csrf" unless headers["X-Csrf-Token"] == "test-csrf"
+
+      query = payload["query"].to_s
+      queries << query
+      vars = payload["variables"] || {}
+      if query.include?("teams(")
+        VdpAtlasScraper::HttpClient::Response.new(200, dir_payload, {})
+      else
+        case vars["handle"]
+        when "acme"
+          VdpAtlasScraper::HttpClient::Response.new(200, acme_scopes, {})
+        when "paused_gov"
+          VdpAtlasScraper::HttpClient::Response.new(200, paused_scopes, {})
+        when "broken_scope"
+          VdpAtlasScraper::HttpClient::Response.new(500, "err", {})
+        else
+          raise "should not query scopes for excluded handle #{vars['handle']}"
+        end
+      end
+    end
+
+    scraper = VdpAtlasScraper::Platforms::HackerOneHosted.new(http: stub_http)
+    programs = scraper.scrape
+
+    assert_includes queries.first, "_not: { external_program: {} }"
+    assert_includes queries.first, "_eq: paused"
+    assert_equal 2, programs.length
+    assert_equal ["h1-hosted-104"], scraper.failed_ids
+
+    p_open = programs.find { |p| p["id"] == "h1-hosted-101" }
+    assert_equal "hackerone-hosted", p_open["platform"]
+    assert_equal "open", p_open["submission_state"]
+    assert_equal true, p_open["offers_bounties"]
+    assert_equal 500, p_open["reward_min"]
+    assert_equal 10_000, p_open["reward_max"]
+    assert_equal "USD", p_open["reward_currency"]
+    assert_equal 1, p_open["scope_in_count"]
+    assert_equal 1, p_open["scope_out_count"]
+    assert_equal true, p_open["managed"]
+
+    p_paused = programs.find { |p| p["id"] == "h1-hosted-102" }
+    assert_equal "paused", p_paused["submission_state"]
+    assert_equal "government", p_paused["org_type"]
+    assert_equal false, p_paused["offers_bounties"]
+    assert_equal 1, p_paused["scope_in_count"]
+  end
+
+  def test_hackerone_external_collects_directory_metadata_without_scopes_or_guessing
+    stub_http = Object.new
+    dir_html = '<meta name="csrf-token" content="ext-csrf">'
+
+    page1 = {
+      "data" => {
+        "teams" => {
+          "pageInfo" => { "endCursor" => "cursor-1", "hasNextPage" => true },
+          "nodes" => [
+            {
+              "handle" => "a1-telekom-austria-ag",
+              "id" => "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvODk2Ng==",
+              "name" => "A1 Telekom Dash",
+              "url" => "https://hackerone.com/a1-telekom-austria-ag",
+              "website" => "https://www.a1.at",
+              "external_program" => {
+                "id" => "Z2lkOi8vaGFja2Vyb25lL0V4dGVybmFsUHJvZ3JhbS80ODM0",
+                "_id" => "4834",
+                "handle" => "a1-telekom-austria-ag",
+                "name" => "A1 Telekom Austria AG",
+                "disclosure_url" => "https://www.a1.at/security-report",
+                "disclosure_email" => "security@a1.at",
+                "policy_url" => "https://www.a1.at/security-policy"
+              }
+            }
+          ]
+        }
+      }
+    }.to_json
+
+    page2 = {
+      "data" => {
+        "teams" => {
+          "pageInfo" => { "endCursor" => nil, "hasNextPage" => false },
+          "nodes" => [
+            {
+              "handle" => "a1_telekom_austria_ag",
+              "id" => "Z2lkOi8vaGFja2Vyb25lL0VuZ2FnZW1lbnRzOjpMZWdhY3kvOTg0Ng==",
+              "name" => "A1 Telekom Underscore",
+              "url" => "https://hackerone.com/a1_telekom_austria_ag",
+              "website" => "",
+              "external_program" => {
+                "id" => "Z2lkOi8vaGFja2Vyb25lL0V4dGVybmFsUHJvZ3JhbS81MzI4",
+                "_id" => "5328",
+                "handle" => "a1_telekom_austria_ag",
+                "name" => "A1 Underscore Program",
+                "disclosure_url" => "invalid url with spaces",
+                "disclosure_email" => "",
+                "policy_url" => ""
+              }
+            }
+          ]
+        }
+      }
+    }.to_json
+
+    stub_http.define_singleton_method(:get) do |url|
+      raise "must not fetch external website or unknown URL: #{url}" unless url == "https://hackerone.com/directory/programs"
+
+      VdpAtlasScraper::HttpClient::Response.new(200, dir_html, {})
+    end
+
+    ext_queries = []
+    stub_http.define_singleton_method(:post_json) do |_url, payload, headers: {}|
+      raise "missing csrf" unless headers["X-Csrf-Token"] == "ext-csrf"
+
+      query = payload["query"].to_s
+      ext_queries << query
+      after = payload.dig("variables", "after")
+      body = after.nil? ? page1 : page2
+      VdpAtlasScraper::HttpClient::Response.new(200, body, {})
+    end
+
+    scraper = VdpAtlasScraper::Platforms::HackerOneExternal.new(http: stub_http)
+    programs = scraper.scrape
+
+    refute_empty ext_queries
+    ext_queries.each do |q|
+      refute_includes q, "structured_scopes"
+      refute_includes q, "submission_state: { _eq: open }"
+    end
+    assert_equal 2, programs.length
+    assert_equal [], scraper.failed_ids
+
+    p1 = programs.find { |p| p["id"] == "h1-ext-4834" }
+    p2 = programs.find { |p| p["id"] == "h1-ext-5328" }
+    refute_nil p1
+    refute_nil p2
+
+    assert_equal "hackerone-external", p1["platform"]
+    assert_equal "A1 Telekom Austria AG", p1["name"]
+    assert_equal "https://hackerone.com/a1-telekom-austria-ag", p1["program_url"]
+    assert_equal "https://www.a1.at", p1["website"]
+    assert_equal "https://www.a1.at/security-policy", p1["policy_url"]
+    assert_equal "https://www.a1.at/security-report", p1["disclosure_url"]
+    assert_equal "security@a1.at", p1["contact_email"]
+    assert_equal "AT", p1["country_code"]
+    assert_equal "unknown", p1["safe_harbor"]
+    assert_nil p1["offers_bounties"]
+    assert_nil p1["reward_min"]
+    assert_nil p1["reward_max"]
+    assert_nil p1["reward_currency"]
+    assert_nil p1["scope_in_count"]
+    assert_nil p1["scope_out_count"]
+    assert_nil p1["submission_state"]
+    assert_equal false, p1["managed"]
+
+    assert_nil p2["website"]
+    assert_nil p2["disclosure_url"]
+    assert_nil p2["policy_url"]
+    assert_nil p2["contact_email"]
+    assert_equal "GLOBAL", p2["country_code"]
+  end
 end

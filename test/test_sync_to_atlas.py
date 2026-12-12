@@ -137,6 +137,64 @@ class TestSyncToAtlas(unittest.TestCase):
             self.assertEqual([], unchanged)
             self.assertEqual(["intigriti (10 -> 1)"], skipped_guard)
 
+    def test_hackerone_split_retires_legacy_file_and_syncs_independently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            old_h1 = [make_prog("h1-old")]
+            (dest / "hackerone.json").write_text(
+                json.dumps({"platform": "hackerone", "synced_at": "2026-12-11", "programs": old_h1}),
+                encoding="utf-8",
+            )
+
+            hosted = make_prog("h1-hosted-101")
+            hosted["platform"] = "hackerone-hosted"
+            external = {
+                "id": "h1-ext-4834",
+                "platform": "hackerone-external",
+                "name": "External Org",
+                "program_url": "https://hackerone.com/external-org",
+                "website": "https://external.example",
+                "policy_url": "https://external.example/security",
+                "disclosure_url": "https://external.example/report",
+                "contact_email": "security@external.example",
+                "country_code": "GLOBAL",
+                "country_basis": "domain",
+                "org_type": "unknown",
+                "offers_bounties": None,
+                "reward_min": None,
+                "reward_max": None,
+                "reward_currency": None,
+                "safe_harbor": "unknown",
+                "scope_in_count": None,
+                "scope_out_count": None,
+                "submission_state": None,
+                "managed": False,
+            }
+
+            (staged / "hackerone-hosted.json").write_text(
+                json.dumps({"platform": "hackerone-hosted", "synced_at": "2026-12-12", "programs": [hosted]}),
+                encoding="utf-8",
+            )
+            (staged / "hackerone-external.json").write_text(
+                json.dumps({"platform": "hackerone-external", "synced_at": "2026-12-12", "programs": [external]}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual([], unchanged)
+            self.assertEqual([], skipped_guard)
+            self.assertIn("hackerone-hosted: 1", updated)
+            self.assertIn("hackerone-external: 1", updated)
+            self.assertIn("hackerone: removed legacy file (migrated to hackerone-hosted)", updated)
+            self.assertFalse((dest / "hackerone.json").exists())
+            self.assertTrue((dest / "hackerone-hosted.json").is_file())
+            self.assertTrue((dest / "hackerone-external.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

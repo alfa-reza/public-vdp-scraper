@@ -10,16 +10,31 @@ module VdpAtlasScraper
       scope_in_count scope_out_count submission_state managed
     ].freeze
 
-    def self.program(**attrs)
+    OPTIONAL_FIELDS = %w[policy_url disclosure_url contact_email].freeze
+
+    def self.program(preserve_nil: false, **attrs)
       record = {}
       FIELDS.each { |f| record[f] = attrs[f.to_sym] }
-      record["offers_bounties"] = !!record["offers_bounties"]
+      OPTIONAL_FIELDS.each do |f|
+        val = attrs[f.to_sym]
+        record[f] = val unless val.nil?
+      end
+
       record["managed"] = !!record["managed"]
       record["org_type"] ||= "unknown"
       record["safe_harbor"] ||= "unknown"
-      record["submission_state"] ||= "open"
-      record["scope_in_count"] = (record["scope_in_count"] || 0).to_i
-      record["scope_out_count"] = (record["scope_out_count"] || 0).to_i
+
+      if preserve_nil
+        record["offers_bounties"] = !!record["offers_bounties"] unless record["offers_bounties"].nil?
+        record["scope_in_count"] = record["scope_in_count"].to_i unless record["scope_in_count"].nil?
+        record["scope_out_count"] = record["scope_out_count"].to_i unless record["scope_out_count"].nil?
+      else
+        record["offers_bounties"] = !!record["offers_bounties"]
+        record["submission_state"] ||= "open"
+        record["scope_in_count"] = (record["scope_in_count"] || 0).to_i
+        record["scope_out_count"] = (record["scope_out_count"] || 0).to_i
+      end
+
       %w[reward_min reward_max].each do |k|
         v = record[k]
         record[k] = v.to_i if v.is_a?(Float) && v == v.to_i
