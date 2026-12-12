@@ -1,0 +1,122 @@
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import sync_to_atlas  # noqa: E402
+
+
+def make_prog(pid: str, offers_bounties: bool = False, url: str = "https://example.com/p") -> dict:
+    return {
+        "id": pid,
+        "platform": "intigriti",
+        "name": pid,
+        "program_url": url,
+        "website": None,
+        "country_code": "GLOBAL",
+        "country_basis": "domain",
+        "org_type": "unknown",
+        "offers_bounties": offers_bounties,
+        "reward_min": None,
+        "reward_max": None,
+        "reward_currency": None,
+        "safe_harbor": "unknown",
+        "scope_in_count": 1,
+        "scope_out_count": 0,
+        "submission_state": "open",
+        "managed": False,
+    }
+
+
+class TestSyncToAtlas(unittest.TestCase):
+    def test_partial_scrape_preserves_failed_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            old_progs = [make_prog(f"ig-{i:03d}") for i in range(100)]
+            (dest / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-11", "programs": old_progs}),
+                encoding="utf-8",
+            )
+
+            new_progs = [make_prog(f"ig-{i:03d}") for i in range(99)]
+            (staged / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": new_progs}),
+                encoding="utf-8",
+            )
+            (staged / "intigriti.meta.json").write_text(
+                json.dumps({"platform": "intigriti", "status": "partial", "failed_ids": ["ig-099"], "enrichment_skipped": False}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual([], updated)
+            self.assertEqual(["intigriti"], unchanged)
+            self.assertEqual([], skipped_guard)
+
+    def test_bugbountych_preserves_firecrawl_records_when_enrichment_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            vdp = make_prog("bbch-vdp-1", offers_bounties=False)
+            vdp["platform"] = "bugbountych"
+            bb = make_prog("bbch-paid-1", offers_bounties=True, url="https://app.signalfisher.com/public/engagement/list")
+            bb["platform"] = "bugbountych"
+
+            (dest / "bugbountych.json").write_text(
+                json.dumps({"platform": "bugbountych", "synced_at": "2026-12-11", "programs": [bb, vdp]}),
+                encoding="utf-8",
+            )
+            vdp_new = dict(vdp)
+            vdp_new["name"] = "Updated VDP"
+            (staged / "bugbountych.json").write_text(
+                json.dumps({"platform": "bugbountych", "synced_at": "2026-12-12", "programs": [vdp_new]}),
+                encoding="utf-8",
+            )
+            (staged / "bugbountych.meta.json").write_text(
+                json.dumps({"platform": "bugbountych", "status": "partial", "failed_ids": [], "enrichment_skipped": True}),
+                encoding="utf-8",
+            )
+
+            updated, _, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual(["bugbountych: 2"], updated)
+            self.assertEqual([], skipped_guard)
+            merged = json.loads((dest / "bugbountych.json").read_text(encoding="utf-8"))
+            self.assertEqual(["bbch-paid-1", "bbch-vdp-1"], [p["id"] for p in merged["programs"]])
+
+    def test_sanity_guard_flags_all_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            old_progs = [make_prog(f"ig-{i:03d}") for i in range(10)]
+            (dest / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-11", "programs": old_progs}),
+                encoding="utf-8",
+            )
+            (staged / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": [make_prog("ig-000")]}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual([], updated)
+            self.assertEqual([], unchanged)
+            self.assertEqual(["intigriti (10 -> 1)"], skipped_guard)
+
+
+if __name__ == "__main__":
+    unittest.main()

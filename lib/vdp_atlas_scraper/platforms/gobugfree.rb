@@ -32,9 +32,12 @@ module VdpAtlasScraper
       # Extracts Launch URL - https://... patterns.
       LAUNCH_URL_RE = %r{launch\s*url\s*[-:]\s*(https?://\S+)}i
 
+      attr_reader :failed_ids
+
       # Fetches the programs directory, then each engagement page.
       # It stops after limit programs when limit > 0.
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
@@ -58,6 +61,9 @@ module VdpAtlasScraper
           begin
             program = fetch_program(u, today)
           rescue StandardError => e
+            if (raw_id = id_from_url(u))
+              @failed_ids << Model.slugify("gbf-#{raw_id}")
+            end
             warn "gobugfree: skipping #{u}: #{e.class}: #{e.message}"
             next
           end

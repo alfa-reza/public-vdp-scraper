@@ -61,7 +61,10 @@ module VdpAtlasScraper
         "hackerone"
       end
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         new_session
         teams = directory
         teams = teams.first(limit) if limit.positive? && teams.length > limit
@@ -71,6 +74,7 @@ module VdpAtlasScraper
           begin
             in_scope, out_scope = scopes(handle)
           rescue StandardError => e
+            @failed_ids << Model.slugify("h1-#{handle}")
             warn "hackerone: skipping #{handle}: #{e.class}: #{e.message}"
             next
           end

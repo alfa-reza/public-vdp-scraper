@@ -81,7 +81,9 @@ module VdpAtlasScraper
       VALID_CODES[code] ? code : "GLOBAL"
     end
 
-    def self.host_of(s)
+    # Extracts a normalized hostname from a URL or domain string without
+    # filtering IGNORED_HOSTS. Suitable for URL host validation.
+    def self.raw_host_of(s)
       raw = s.to_s.strip.downcase
       return "" if raw.empty?
 
@@ -91,9 +93,16 @@ module VdpAtlasScraper
       return "" if s.empty? || !s.include?(".") || s.end_with?(".")
       return "" if IPV4_RE.match?(s) || s.include?("[") || s.include?("]")
       return "" if !has_scheme && ANDROID_PKG_RE.match?(s)
-      return "" if IGNORED_HOSTS.any? { |ih| s == ih || s.end_with?(".#{ih}") }
 
       s
+    end
+
+    def self.host_of(s)
+      h = raw_host_of(s)
+      return "" if h.empty?
+      return "" if IGNORED_HOSTS.any? { |ih| h == ih || h.end_with?(".#{ih}") }
+
+      h
     end
   end
 end

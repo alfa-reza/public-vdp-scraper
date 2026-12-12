@@ -25,10 +25,13 @@ module VdpAtlasScraper
         "bugcrowd"
       end
 
+      attr_reader :failed_ids
+
       # Fetches every bug-bounty engagement, stopping after limit
       # programs when limit > 0. Programs whose pages or brief documents
       # respond 403 are skipped.
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
@@ -59,6 +62,7 @@ module VdpAtlasScraper
               program = begin
                 fetch_program(brief_url, today)
               rescue StandardError => e
+                @failed_ids << Model.slugify("bc-#{slug_of(brief_url)}")
                 warn "bugcrowd: skipping #{brief_url}: #{e.class}: #{e.message}"
                 next
               end
@@ -192,7 +196,7 @@ module VdpAtlasScraper
       # with a leading slash and without the .json suffix.
       def brief_document_url(endpoint)
         if endpoint.start_with?("http://", "https://")
-          host = Country.host_of(endpoint)
+          host = Country.raw_host_of(endpoint)
           unless host == "bugcrowd.com" || host.end_with?(".bugcrowd.com")
             raise "bugcrowd: refusing brief endpoint on unexpected host: #{host}"
           end

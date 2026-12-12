@@ -10,10 +10,13 @@ module VdpAtlasScraper
         "yeswehack"
       end
 
+      attr_reader :failed_ids
+
       # Fetches every public program, stopping after the last page
       # (items shorter than results_per_page) or after limit programs
       # when limit > 0.
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
@@ -42,6 +45,7 @@ module VdpAtlasScraper
             detail = begin
               fetch_detail(slug)
             rescue StandardError => e
+              @failed_ids << Model.slugify("ywh-#{slug}")
               warn "yeswehack: skipping #{slug}: #{e.class}: #{e.message}"
               next
             end

@@ -23,21 +23,11 @@ jobs:
           paths:
             - vendor/bundle
       - run:
-          name: Ruby syntax and classifier checks
+          name: Ruby syntax, regression, and sync tests
           command: |
             ruby -c bin/vdp-atlas-scraper lib/vdp_atlas_scraper.rb lib/vdp_atlas_scraper/*.rb lib/vdp_atlas_scraper/platforms/*.rb
-            bundle exec ruby -Ilib -rvdp_atlas_scraper -e '
-              raise "country fail 1" unless VdpAtlasScraper::Country.derive(["sub.example.de"], website: "https://example.com") == "GLOBAL"
-              raise "country fail 2" unless VdpAtlasScraper::Country.derive(["example.io"]) == "GLOBAL"
-              raise "country fail 3" unless VdpAtlasScraper::Country.derive(["example.co.id"]) == "ID"
-              raise "country fail 4" unless VdpAtlasScraper::Country.derive(["com.trendyol.go"]) == "GLOBAL"
-              raise "org fail 1" unless VdpAtlasScraper::OrgType.derive([], website: "https://kominfo.go.id") == "government"
-              raise "org fail 2" unless VdpAtlasScraper::OrgType.derive([], website: "https://www.admin.ch") == "government"
-              raise "org fail 3" unless VdpAtlasScraper::OrgType.derive([], website: "https://gov.il") == "government"
-              raise "org fail 4" unless VdpAtlasScraper::OrgType.derive([], website: "https://ugm.ac.id") == "education"
-              raise "org fail 5" unless VdpAtlasScraper::OrgType.derive([], website: "https://easy.ac") == "unknown"
-              puts "Classifier checks OK"
-            '
+            bundle exec ruby -Ilib:test test/test_scraper_regressions.rb
+            python3 -m unittest discover -s test -p 'test_*.py' -v
 
   platform-sync:
     parameters:
@@ -66,7 +56,7 @@ jobs:
             mkdir -p /tmp/platforms-out
             if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
               echo "WARNING: FIRECRAWL_API_KEY is unset; skipping secuna, redstorm, and bugbountych paid enrichment."
-              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi gobugfree whitehub bugbase"
+              PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase"
             else
               PLATFORMS="hackerone bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase redstorm secuna"
             fi
@@ -79,7 +69,7 @@ jobs:
               fi
             done
             echo "Failed platforms:${FAILED:- none}"
-            COUNT=$(find /tmp/platforms-out -maxdepth 1 -name '*.json' | wc -l)
+            COUNT=$(find /tmp/platforms-out -maxdepth 1 -name '*.json' ! -name '*.meta.json' | wc -l)
             if [ "$COUNT" -eq 0 ]; then
               echo "ERROR: zero platforms succeeded."
               exit 1

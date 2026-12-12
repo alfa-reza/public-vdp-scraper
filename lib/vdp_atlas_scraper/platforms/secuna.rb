@@ -16,7 +16,10 @@ module VdpAtlasScraper
       SAFE_HARBOR_RE = /safe harbor|not pursue or support any legal action|will not initiate or support legal action|not initiate or support legal action/i
       DOMAIN_RE = %r{(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|net|org|io|ph|asia|co|app|dev|me|info|biz|xyz|site|online|tech|ai|gg|to|cc|tv|ws|fm|ly|sh|am|be|de|uk|us|eu|id|sg|my|th|vn|jp|kr|in|au|ca|fr|nl|se|ch|es|it|pl|br|mx|ar|cl|pe|za|ng|ke|eg|ma|ae|sa|qa|kw|il|tr|ua|ru|cn|hk|tw|nz))\b}i
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         key = ENV["FIRECRAWL_API_KEY"].to_s.strip
         raise "secuna: set FIRECRAWL_API_KEY to fetch through Firecrawl stealth proxy" if key.empty?
 
@@ -28,7 +31,14 @@ module VdpAtlasScraper
           next unless card[:status] == "Active"
           next if card[:name].match?(/sandbox/i)
 
-          programs << build_program(card)
+          prog = begin
+            build_program(card)
+          rescue StandardError => e
+            @failed_ids << Model.slugify("sec-#{card[:uuid][0, 8]}")
+            warn "secuna: skipping #{card[:name]}: #{e.class}: #{e.message}"
+            next
+          end
+          programs << prog
           break if limit.positive? && programs.length >= limit
         end
         programs
@@ -80,15 +90,10 @@ module VdpAtlasScraper
           reward_min = amounts.reject { |a| a.zero? }.min
         end
 
-        domains = md.scan(DOMAIN_RE).flatten.map(&:downcase).uniq
-        domains.reject! do |d|
-          d.end_with?("secuna.io", "notion.site", "amazonaws.com", "stackexchange.com",
-                      "wikipedia.org", "github.com", "google.com") ||
-            d.include?("s3") ||
-            d.match?(/\Aco\.[a-z]{2}\z/) # bare public suffix fragment, e.g. "*.co.th" examples
-        end
-        scope_in = domains.map { |d| Model.asset(d, "domain") }
-        website = domains.first ? "https://#{domains.first}" : nil
+        in_domains, out_domains = parse_scope_domains(md)
+        scope_in = in_domains.map { |d| Model.asset(d, "domain") }
+        scope_out = out_domains.map { |d| Model.asset(d, "domain") }
+        website = in_domains.first ? "https://#{in_domains.first}" : nil
 
         Model.program(
           id: "sec-#{card[:uuid][0, 8]}",
@@ -96,19 +101,62 @@ module VdpAtlasScraper
           name: card[:name],
           program_url: url,
           website: website,
-          country_code: Country.derive(domains, website: website),
+          country_code: Country.derive(in_domains, website: website),
           country_basis: "domain",
-          org_type: OrgType.derive(domains, website: website),
+          org_type: OrgType.derive(in_domains, website: website),
           offers_bounties: !reward_max.nil?,
           reward_min: reward_min,
           reward_max: reward_max,
           reward_currency: reward_max.nil? ? nil : "USD",
           safe_harbor: md.match?(SAFE_HARBOR_RE) ? "stated" : "unknown",
           scope_in_count: scope_in.length,
-          scope_out_count: 0,
+          scope_out_count: scope_out.length,
           submission_state: card[:protected] ? "invite_only" : "open",
           managed: false
         )
+      end
+
+      def parse_scope_domains(md)
+        in_lines = []
+        out_lines = []
+        mode = :none
+
+        md.to_s.each_line do |raw_line|
+          line = raw_line.strip
+          heading_text = line.sub(/\A\#{1,6}\s+/, "").gsub(/[*_`]/, "").strip
+          is_md_heading = line.match?(/\A\#{1,6}\s+/)
+          is_bold_heading = line.match?(/\A\*\*[^*]+\*\*\s*:?\s*\z/)
+
+          if is_md_heading || is_bold_heading || heading_text.match?(/\A(in[- ]?scope|out[- ]?of[- ]?scope|not in scope)\s*:?\s*\z/i)
+            case heading_text
+            when /\A(out[- ]?of[- ]?scope|not in scope|excluded(?:\s+targets)?)\s*:?\z/i
+              mode = :out
+              next
+            when /\A(in[- ]?scope|eligible\s+targets|scope|targets)\s*:?\z/i
+              mode = :in
+              next
+            else
+              mode = :none if is_md_heading || is_bold_heading
+            end
+          end
+
+          in_lines << raw_line if mode == :in
+          out_lines << raw_line if mode == :out
+        end
+
+        out_domains = extract_domains(out_lines.join)
+        in_domains = extract_domains(in_lines.join) - out_domains
+        [in_domains, out_domains]
+      end
+
+      def extract_domains(text)
+        domains = text.scan(DOMAIN_RE).flatten.map(&:downcase).uniq
+        domains.reject do |d|
+          d.end_with?("secuna.io", "notion.site", "amazonaws.com", "stackexchange.com",
+                      "wikipedia.org", "github.com", "google.com") ||
+            d.include?("s3") ||
+            d.match?(/\Aco\.[a-z]{2}\z/) # bare public suffix fragment, e.g. "*.co.th" examples
+        end
       end
     end
 

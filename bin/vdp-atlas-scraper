@@ -20,10 +20,16 @@ synced_at = Time.now.utc.strftime("%Y-%m-%d")
 
 failures = []
 scrapers.each do |klass|
+  scraper = klass.new
   begin
-    programs = klass.new.scrape(limit: options[:limit])
+    programs = scraper.scrape(limit: options[:limit])
   rescue StandardError => e
     warn "#{klass.platform_name}: #{e.class}: #{e.message}"
+    failures << klass.platform_name
+    next
+  end
+  if programs.empty?
+    warn "#{klass.platform_name}: empty result, refusing to write"
     failures << klass.platform_name
     next
   end
@@ -46,7 +52,19 @@ scrapers.each do |klass|
   }
   path = File.join(options[:out], "#{klass.platform_name}.json")
   File.write(path, JSON.pretty_generate(payload) + "\n")
-  puts "#{klass.platform_name}: #{programs.length} programs -> #{path}"
+
+  failed_ids = scraper.respond_to?(:failed_ids) ? Array(scraper.failed_ids).uniq.sort : []
+  enrichment_skipped = scraper.respond_to?(:enrichment_skipped) ? !!scraper.enrichment_skipped : false
+  meta_payload = {
+    "platform" => klass.platform_name,
+    "status" => (failed_ids.empty? && !enrichment_skipped) ? "complete" : "partial",
+    "failed_ids" => failed_ids,
+    "enrichment_skipped" => enrichment_skipped
+  }
+  meta_path = File.join(options[:out], "#{klass.platform_name}.meta.json")
+  File.write(meta_path, JSON.pretty_generate(meta_payload) + "\n")
+
+  puts "#{klass.platform_name}: #{programs.length} programs (#{meta_payload['status']}) -> #{path}"
 end
 
 abort("failed platforms: #{failures.join(', ')}") unless failures.empty?

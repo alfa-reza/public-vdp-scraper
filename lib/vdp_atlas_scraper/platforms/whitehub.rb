@@ -18,9 +18,9 @@ module VdpAtlasScraper
       TAG_RE = /<[^>]+>/
       CLOSED_RE = /^\s*(paused|closed|ended|inactive|tạm dừng|đã kết thúc|đã đóng|program paused|program closed|program ended|chương trình tạm dừng|chương trình đã kết thúc)\s*\.?\s*$/i
       ENDED_PHRASE_RE = /\b((this|the) program (is|has been) (closed|ended)|program has (ended|closed)|chương trình đã (kết thúc|đóng|tạm dừng))\b/i
-      AMT_CURR_RE = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(USD|VND)\b/i
-      CURR_AMT_RE = /\b(USD|VND)\s*([0-9][0-9,]*(?:\.[0-9]+)?)/i
-      RANGE_RE = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*-\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(USD|VND)\b/i
+      AMT_CURR_RE = /([0-9]+(?:[.,][0-9]+)*)\s*(USD|VND)\b/i
+      CURR_AMT_RE = /\b(USD|VND)\s*([0-9]+(?:[.,][0-9]+)*)/i
+      RANGE_RE = /([0-9]+(?:[.,][0-9]+)*)\s*-\s*([0-9]+(?:[.,][0-9]+)*)\s*(USD|VND)\b/i
       URL_RE = %r{https?://[^\s<>"{}|\^`\[\]]+}
       DOMAIN_TEXT_RE = /\b(\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/i
       PACKAGE_TEXT_RE = /[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/
@@ -402,7 +402,7 @@ module VdpAtlasScraper
         lower = t.downcase
         if lower.start_with?("http://") || lower.start_with?("https://")
           cleaned = clean_url(t)
-          return nil if host_of(cleaned).empty?
+          return nil if Country.raw_host_of(cleaned).empty?
 
           return Model.asset(cleaned, "web")
         end

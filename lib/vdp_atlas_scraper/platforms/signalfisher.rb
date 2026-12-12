@@ -12,9 +12,12 @@ module VdpAtlasScraper
         "bugbountych"
       end
 
+      attr_reader :enrichment_skipped
+
       # Fetches public engagements page by page (up to 100 pages), stopping
       # after limit programs when limit > 0.
       def scrape(limit: 0)
+        @enrichment_skipped = false
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
@@ -51,7 +54,10 @@ module VdpAtlasScraper
             return programs if limit.positive? && programs.length >= limit
           end
         end
-        programs.concat(firecrawl_bug_bounty_programs(today, limit))
+        remaining = limit.positive? ? [limit - programs.length, 0].max : 0
+        if !limit.positive? || remaining.positive?
+          programs.concat(firecrawl_bug_bounty_programs(today, remaining))
+        end
         programs
       end
 
@@ -60,7 +66,10 @@ module VdpAtlasScraper
       # when FIRECRAWL_API_KEY is set, read them from that page.
       def firecrawl_bug_bounty_programs(today, limit)
         key = ENV["FIRECRAWL_API_KEY"].to_s.strip
-        return [] if key.empty?
+        if key.empty?
+          @enrichment_skipped = true
+          return []
+        end
 
         require "firecrawl"
         client = Firecrawl::Client.from_env
@@ -69,6 +78,10 @@ module VdpAtlasScraper
         )
         doc = client.scrape("https://app.signalfisher.com/public/engagement/list", options)
         md = doc.markdown.to_s
+        if md.empty?
+          @enrichment_skipped = true
+          return []
+        end
         section = md.split("## Bug Bounty Programs").last.to_s
         section = section.split("## Vulnerability Disclosure Programs").first.to_s
 
@@ -96,6 +109,10 @@ module VdpAtlasScraper
           break if limit.positive? && programs.length >= limit
         end
         programs
+      rescue StandardError => e
+        warn "bugbountych: firecrawl enrichment failed (#{e.class}: #{e.message}); preserving prior enriched records"
+        @enrichment_skipped = true
+        []
       end
 
       private

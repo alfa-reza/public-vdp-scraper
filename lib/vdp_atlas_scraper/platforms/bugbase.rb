@@ -11,14 +11,17 @@ module VdpAtlasScraper
       end
 
       PROGRAM_JSON_RE = /\{"_id"\s*:\s*"/
-      IN_SCOPE_HEADER_RE = /(in-?scope|in scope|eligible targets|targets|what you can test)/i
-      OUT_SCOPE_HEADER_RE = /(out-?of-?scope|out of scope|what you cannot test|not in scope)/i
+      IN_SCOPE_HEADER_RE = /\b(?<!not\s)(in-?scope|in scope|eligible targets|targets|what you can test)\b/i
+      OUT_SCOPE_HEADER_RE = /\b(out-?of-?scope|out of scope|what you cannot test|not in scope)\b/i
       URL_RE = %r{https?://[^\s<>"{}|\^`\[\]]+}
       BARE_DOMAIN_RE = /\b[a-z0-9.-]+\.[a-z]{2,}\b/
       RSC_CHUNK_RE = /self\.__next_f\.push\(\[1\s*,\s*"((?:[^"\\]|\\.)*)"\]\)/
       FILE_EXTS = %w[.js .css .json .png .jpg .jpeg .svg .ico .woff .woff2 .map .txt .md .gif .webp .mp4 .pdf].freeze
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
@@ -58,6 +61,7 @@ module VdpAtlasScraper
           begin
             program = detail(prog[:username].to_s, today, id, prog)
           rescue StandardError => e
+            @failed_ids << Model.slugify(id)
             warn "bugbase: skipping #{prog[:username]}: #{e.class}: #{e.message}"
             next
           end
@@ -131,10 +135,10 @@ module VdpAtlasScraper
         scope_in, scope_out = parse_scope(blob)
         scope_in = filter_assets(scope_in)
         scope_out = filter_assets(scope_out)
-        # A target cannot be both in and out of scope; in-scope wins.
-        in_set = {}
-        scope_in.each { |a| in_set[a["target"]] = true }
-        scope_out = scope_out.reject { |a| in_set[a["target"]] }
+        # If a target appears in both sections, treat the explicit exclusion as authoritative.
+        out_set = {}
+        scope_out.each { |a| out_set[a["target"]] = true }
+        scope_in = scope_in.reject { |a| out_set[a["target"]] }
         domains = scope_host_candidates(scope_in, scope_out)
 
         website = derive_website(scope_in, scope_out)
@@ -185,7 +189,7 @@ module VdpAtlasScraper
           positives << v
           offers = true
         end
-        return [false, nil, nil, nil] if positives.empty?
+        return [offers, nil, nil, nil] if positives.empty?
 
         # Emit whole-number rewards as integers without a trailing ".0".
         [offers, normalize_number(positives.min), normalize_number(positives.max), "USD"]
@@ -331,30 +335,31 @@ module VdpAtlasScraper
       end
 
       def parse_scope(blob)
+        out_match = OUT_SCOPE_HEADER_RE.match(blob)
+        out_start = out_match ? out_match.begin(0) : -1
+        out_header_end = out_match ? out_match.end(0) : -1
+
         in_start = -1
-        in_end = -1
-        out_start = -1
-        out_end = -1
-
-        if (m = IN_SCOPE_HEADER_RE.match(blob))
+        in_header_end = -1
+        offset = 0
+        while (m = IN_SCOPE_HEADER_RE.match(blob, offset))
+          if out_match && m.begin(0) >= out_start && m.begin(0) < out_header_end
+            offset = out_header_end
+            next
+          end
           in_start = m.begin(0)
-          in_end = m.end(0)
-        end
-        if (m = OUT_SCOPE_HEADER_RE.match(blob))
-          out_start = m.begin(0)
-          out_end = m.end(0)
+          in_header_end = m.end(0)
+          break
         end
 
-        if in_start >= 0
-          in_end = blob.length
-          in_end = out_start if out_start > in_start && out_start < in_end
-        end
-        out_end = blob.length if out_start >= 0
+        in_end = in_start >= 0 ? blob.length : -1
+        in_end = out_start if in_start >= 0 && out_start > in_start
 
-        in_section = ""
-        out_section = ""
-        in_section = blob[in_start...in_end].strip if in_start >= 0 && in_start < in_end
-        out_section = blob[out_start...out_end].strip if out_start >= 0 && out_start < out_end
+        out_end = out_start >= 0 ? blob.length : -1
+        out_end = in_start if out_start >= 0 && in_start > out_start
+
+        in_section = (in_start >= 0 && in_header_end < in_end) ? blob[in_header_end...in_end].strip : ""
+        out_section = (out_start >= 0 && out_header_end < out_end) ? blob[out_header_end...out_end].strip : ""
 
         scope_in = in_section.empty? ? [] : extract_scope_assets(in_section)
         scope_out = out_section.empty? ? [] : extract_scope_assets(out_section)
@@ -387,24 +392,25 @@ module VdpAtlasScraper
         assets = []
         targets = {}
 
-        text.scan(URL_RE) do |u|
+        remaining = text.gsub(URL_RE) do |u|
           tgt = u.strip
           tgt = tgt[0...-1] if tgt.end_with?(".")
           if (i = tgt.index(")"))
             tgt = tgt[0...i]
           end
           tgt = tgt.sub(/[.,;]+\z/, "")
-          next if tgt.empty? || file_like?(tgt.downcase)
-          next unless tgt.start_with?("http://") || tgt.start_with?("https://")
-          next if targets[tgt]
-
-          targets[tgt] = true
-          assets << Model.asset(tgt, "web") unless host_of_url(u).empty?
+          if !tgt.empty? && !file_like?(tgt.downcase) &&
+             (tgt.start_with?("http://") || tgt.start_with?("https://")) &&
+             !targets[tgt] && !host_of_url(u).empty?
+            targets[tgt] = true
+            assets << Model.asset(tgt, "web")
+          end
+          " "
         end
 
         # Bare domains: words that look like hosts near scope prose; only
         # add if not already present as a URL target.
-        text.downcase.scan(BARE_DOMAIN_RE) do |w0|
+        remaining.downcase.scan(BARE_DOMAIN_RE) do |w0|
           w = w0.strip
           w = w[0...-1] if w.end_with?(".")
           next if w.empty? || targets[w] || file_like?(w)

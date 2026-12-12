@@ -63,6 +63,79 @@ def enable_auto_merge(pr_node_id: str, token: str) -> None:
         print(f"Note: could not enable auto-merge ({e.code}); PR remains open for manual merge.")
 
 
+def merge_preserved_records(new_doc: dict, old_progs: list, meta: dict) -> list:
+    new_progs = list(new_doc.get("programs", []))
+    new_by_id = {p.get("id"): p for p in new_progs if isinstance(p, dict) and p.get("id")}
+    failed_ids = set(meta.get("failed_ids") or [])
+    enrichment_skipped = bool(meta.get("enrichment_skipped"))
+    platform = new_doc.get("platform")
+
+    preserved = 0
+    for old_p in old_progs:
+        if not isinstance(old_p, dict):
+            continue
+        pid = old_p.get("id")
+        if not pid or pid in new_by_id:
+            continue
+        if pid in failed_ids:
+            new_progs.append(old_p)
+            new_by_id[pid] = old_p
+            preserved += 1
+        elif (
+            platform == "bugbountych"
+            and enrichment_skipped
+            and (
+                old_p.get("offers_bounties") is True
+                or old_p.get("program_url") == "https://app.signalfisher.com/public/engagement/list"
+            )
+        ):
+            new_progs.append(old_p)
+            new_by_id[pid] = old_p
+            preserved += 1
+
+    if preserved:
+        new_progs.sort(key=lambda p: p.get("id", ""))
+        print(f"{platform}: preserved {preserved} prior record(s) from partial scrape.")
+    return new_progs
+
+
+def sync_staged_files(staged_dir: pathlib.Path, dest_dir: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
+    updated = []
+    unchanged = []
+    skipped_guard = []
+
+    for src in sorted(staged_dir.glob("*.json")):
+        if src.name.endswith(".meta.json"):
+            continue
+        new_doc = json.loads(src.read_text(encoding="utf-8"))
+        meta_path = src.with_suffix(".meta.json")
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        new_progs = new_doc.get("programs", [])
+        dst = dest_dir / src.name
+
+        if dst.is_file():
+            old_doc = json.loads(dst.read_text(encoding="utf-8"))
+            old_progs = old_doc.get("programs", []) if isinstance(old_doc, dict) else old_doc
+            if meta.get("failed_ids") or meta.get("enrichment_skipped"):
+                new_progs = merge_preserved_records(new_doc, old_progs, meta)
+                new_doc["programs"] = new_progs
+
+            if old_progs and (not new_progs or len(new_progs) < len(old_progs) * 0.5):
+                skipped_guard.append(f"{src.stem} ({len(old_progs)} -> {len(new_progs)})")
+                continue
+            if new_progs == old_progs:
+                unchanged.append(src.stem)
+                continue
+        elif not new_progs:
+            skipped_guard.append(f"{src.stem} (empty)")
+            continue
+
+        dst.write_text(json.dumps(new_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        updated.append(f"{src.stem}: {len(new_progs)}")
+
+    return updated, unchanged, skipped_guard
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("Usage: sync_to_atlas.py <staged_json_dir>", file=sys.stderr)
@@ -94,33 +167,17 @@ def main() -> int:
         dest_dir = repo_dir / "data" / "platforms"
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-        updated = []
-        skipped_guard = []
-        for src in sorted(staged_dir.glob("*.json")):
-            new_doc = json.loads(src.read_text(encoding="utf-8"))
-            new_progs = new_doc.get("programs", [])
-            dst = dest_dir / src.name
-
-            if dst.is_file():
-                old_doc = json.loads(dst.read_text(encoding="utf-8"))
-                old_progs = old_doc.get("programs", []) if isinstance(old_doc, dict) else old_doc
-                if old_progs and (not new_progs or len(new_progs) < len(old_progs) * 0.5):
-                    skipped_guard.append(f"{src.stem} ({len(old_progs)} -> {len(new_progs)})")
-                    continue
-                if new_progs == old_progs:
-                    continue
-            elif not new_progs:
-                skipped_guard.append(f"{src.stem} (empty)")
-                continue
-
-            shutil.copy2(src, dst)
-            updated.append(f"{src.stem}: {len(new_progs)}")
+        updated, unchanged, skipped_guard = sync_staged_files(staged_dir, dest_dir)
 
         if skipped_guard:
             print("Sanity guard preserved existing data for:", ", ".join(skipped_guard))
 
+        if not updated and not unchanged and skipped_guard:
+            print("ERROR: all staged platform updates were rejected by sanity guard.", file=sys.stderr)
+            return 1
+
         if not updated:
-            print("No platform dataset changes detected; skipping PR.")
+            print("No platform dataset changes detected; skipping sync.")
             return 0
 
         subprocess.run(["python3", "scripts/validate_platforms.py", "data"], cwd=repo_dir, check=True)

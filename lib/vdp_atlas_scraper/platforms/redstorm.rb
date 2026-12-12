@@ -35,6 +35,7 @@ module VdpAtlasScraper
           md = fetch_markdown(program_url)
           program = map_program(slug, program_url, md)
           if (range = cards[program["name"]]) && range[1].positive?
+            program["reward_min"] = range[0] if range[0].positive?
             program["reward_max"] = range[1]
             program["reward_currency"] = "IDR"
             program["offers_bounties"] = true

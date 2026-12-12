@@ -21,7 +21,10 @@ module VdpAtlasScraper
       TYPE_NAMES = ["_", "url", "android", "ios", "iprange", "device", "other", "wildcard"].freeze
       TIER_NAMES = ["", "No Bounty", "Tier 3", "Tier 2", "Tier 1", "Out of scope"].freeze
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         http = HttpClient.new
 
         hits = fetch_algolia_programs(http)
@@ -39,7 +42,8 @@ module VdpAtlasScraper
             build_program(http, h)
           rescue StandardError => e
             # One bad program should not break the whole batch; skip it,
-            # but say so instead of failing silently.
+            # record its id so sync preserves any prior record, and warn.
+            @failed_ids << Model.slugify("ig-#{h['companyHandle'].to_s.downcase}-#{h['handle'].to_s.downcase}")
             warn "intigriti: skipping #{h["handle"]}: #{e.class}: #{e.message}"
             next
           end
@@ -123,9 +127,9 @@ module VdpAtlasScraper
                 scope_out << aa
               else
                 scope_in << aa
+                d = host_of_asset_name(a["name"].to_s)
+                domains << d unless d.empty?
               end
-              d = host_of_asset_name(a["name"].to_s)
-              domains << d unless d.empty?
             end
           else
             aa = map_single_asset(ag)
@@ -135,9 +139,9 @@ module VdpAtlasScraper
               scope_out << aa
             else
               scope_in << aa
+              d = host_of_asset_name(aa["target"].to_s)
+              domains << d unless d.empty?
             end
-            d = host_of_asset_name(aa["target"].to_s)
-            domains << d unless d.empty?
           end
         end
 
