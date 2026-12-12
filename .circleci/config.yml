@@ -96,7 +96,7 @@ workflows:
       and:
         - not: << pipeline.parameters.run_sync >>
         - not:
-            equal: [ scheduled_pipeline, << pipeline.trigger_source >> ]
+            equal: [ schedule, << pipeline.trigger.type >> ]
     jobs:
       - lint-and-test
   manual-platform-sync:
@@ -104,13 +104,13 @@ workflows:
       and:
         - << pipeline.parameters.run_sync >>
         - not:
-            equal: [ scheduled_pipeline, << pipeline.trigger_source >> ]
+            equal: [ schedule, << pipeline.trigger.type >> ]
     jobs:
       - platform-sync:
           trigger_source: "manual"
   scheduled-platform-sync:
     when:
-      equal: [ scheduled_pipeline, << pipeline.trigger_source >> ]
+      equal: [ schedule, << pipeline.trigger.type >> ]
     jobs:
       - platform-sync:
           trigger_source: "scheduled"
