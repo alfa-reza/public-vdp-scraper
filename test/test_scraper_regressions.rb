@@ -331,4 +331,168 @@ class TestScraperRegressions < Minitest::Test
     assert_nil hp.send(:normalize_website, "https://user:pass@example.com")
     assert_equal "https://example.org", hp.send(:normalize_website, "example.org")
   end
+
+  def test_bugbop_scrapes_status_scopes_and_holds_back_unparsed_programs
+    bb = VdpAtlasScraper::Platforms::Bugbop.new
+    list_html = <<~HTML
+      <ol>
+        <li class="relative card"><a href="/programs/555f7538-f1de-486c-b0d3-8c9b1ba79eac"><span></span>Bugbop Test Program</a></li>
+        <li class="relative card"><h2><a href="/programs/11111111-1111-4111-8111-111111111111"><span></span>Public Paused Corp</a></h2><a rel="noopener noreferrer" href="https://acme.co.id">https://acme.co.id</a></li>
+        <li class="relative card"><h2><a href="/programs/22222222-2222-4222-8222-222222222222"><span></span>Restricted Tuple Style</a></h2><a rel="noopener noreferrer" href="https://tuple.example">https://tuple.example</a></li>
+        <li class="relative card"><h2><a href="/programs/33333333-3333-4333-8333-333333333333"><span></span>Swag Sync Style</a></h2><a rel="noopener noreferrer" href="https://swag.example">https://swag.example</a></li>
+        <li class="relative card"><h2><a href="/programs/44444444-4444-4444-8444-444444444444"><span></span>Policy Only Missing Scope</a></h2><a rel="noopener noreferrer" href="https://policyonly.example">https://policyonly.example</a></li>
+        <li class="relative card"><h2><a href="/programs/55555555-5555-4555-8555-555555555555"><span></span>Broken Bounty Card</a></h2><a rel="noopener noreferrer" href="https://broken.example">https://broken.example</a></li>
+      </ol>
+    HTML
+
+    public_paused_detail = <<~HTML
+      <html><head><title>Public Paused Corp</title></head><body>
+      <div class="bg-white p-6">
+        <p class="text-xl font-bold text-gray-900 sm:text-2xl">Public Paused Corp</p>
+        <a class="relative truncate hover:underline" target="_blank" rel="noopener noreferrer" href="https://acme.co.id">https://acme.co.id</a>
+        <a href="/programs/11111111-1111-4111-8111-111111111111/reports/new">Report Bug</a>
+        <div><span>Access</span><span><span>Public</span></span></div>
+        <div><span>Bounty</span><span><span>Paused</span></span></div>
+      </div>
+      <div class="lexxy-content">
+        <p><br>&nbsp;<strong>In-Scope Assets</strong></p>
+        <ul><li>Main App: https://app.acme.co.id</li><li>API: api.acme.co.id</li></ul>
+        <p><br>&nbsp;<strong>Out-of-Scope Assets</strong></p>
+        <ul><li>Third-party vendors</li></ul>
+        <p><br>&nbsp;<strong>Vulnerabilities We're Interested In</strong></p>
+        <ul><li>XSS</li><li>SQLi</li></ul>
+        <p><br>&nbsp;<strong>Vulnerabilities Out-of-Scope</strong></p>
+        <ul><li>SPF/DMARC</li></ul>
+        <p><strong>Legal Safe Harbor</strong></p>
+        <p>We authorize good-faith research and will not initiate legal action.</p>
+      </div></body></html>
+    HTML
+
+    restricted_tuple_detail = <<~HTML
+      <html><head><title>Restricted Tuple Style</title></head><body>
+      <div class="bg-white p-6">
+        <p class="text-xl font-bold text-gray-900 sm:text-2xl">Restricted Tuple Style</p>
+        <a class="relative truncate hover:underline" target="_blank" rel="noopener noreferrer" href="https://tuple.example">https://tuple.example</a>
+        <a href="/users/sign_in">Request Access</a>
+        <div><span>Access</span><span><span>Restricted</span></span></div>
+        <div><span>Bounty</span><span>$50 - $25,000</span></div>
+      </div>
+      <div class="lexxy-content">
+        <h3>Testing scope</h3>
+        <p>In scope:</p>
+        <ul><li>staging.tuple.example</li><li>CLI client</li><li>Desktop client</li></ul>
+        <h4>Excluded systems and code</h4>
+        <p>Do not test production.tuple.example.</p>
+        <p>Legacy desktop client is out of scope.</p>
+        <h4>Excluded findings</h4>
+        <p>Out of scope:</p>
+        <ul><li>Missing headers</li></ul>
+        <h4>Trust model</h4>
+        <p>In scope:</p>
+        <ul><li>Joining a call uninvited</li></ul>
+      </div></body></html>
+    HTML
+
+    swag_sync_detail = <<~HTML
+      <html><head><title>Swag Sync Style</title></head><body>
+      <div class="bg-white p-6">
+        <p class="text-xl font-bold text-gray-900 sm:text-2xl">Swag Sync Style</p>
+        <a class="relative truncate hover:underline" target="_blank" rel="noopener noreferrer" href="https://swag.example">https://swag.example</a>
+        <a href="/programs/33333333-3333-4333-8333-333333333333/reports/new">Report Bug</a>
+        <div><span>Access</span><span><span>Public</span></span></div>
+        <div><span>Bounty</span><span>Swag or Store Credit</span></div>
+      </div>
+      <div class="lexxy-content">
+        <h3>✅ IN SCOPE (the ONLY thing we pay bounties for)</h3>
+        <ul><li>https://portal.swag.example</li></ul>
+        <h3>❌ OUT OF SCOPE (you will NOT be paid for any of these)</h3>
+        <ul>
+          <li>swag.example marketing WordPress site</li>
+          <li>Non-critical subdomains.</li>
+          <li>Typos and cosmetic issues.</li>
+          <li>Email SPF, DKIM, DMARC records.</li>
+        </ul>
+      </div></body></html>
+    HTML
+
+    policy_only_detail = <<~HTML
+      <html><head><title>Policy Only Missing Scope</title></head><body>
+      <div class="bg-white p-6">
+        <p class="text-xl font-bold text-gray-900 sm:text-2xl">Policy Only Missing Scope</p>
+        <a class="relative truncate hover:underline" target="_blank" rel="noopener noreferrer" href="https://policyonly.example">https://policyonly.example</a>
+        <a href="/users/sign_in">Request Access</a>
+        <div><span>Access</span><span><span>Restricted</span></span></div>
+        <div><span>Bounty</span><span>$0 - $1200</span></div>
+      </div>
+      <div class="lexxy-content">
+        <h1>Disclosure Policy</h1><p>Report bugs responsibly.</p>
+        <h1>Exclusions</h1><ul><li>Denial of service</li></ul>
+      </div></body></html>
+    HTML
+
+    broken_bounty_detail = <<~HTML
+      <html><head><title>Broken Bounty Card</title></head><body>
+      <div class="bg-white p-6">
+        <p class="text-xl font-bold text-gray-900 sm:text-2xl">Broken Bounty Card</p>
+        <a href="/programs/55555555-5555-4555-8555-555555555555/reports/new">Report Bug</a>
+        <div><span>Access</span><span><span>Public</span></span></div>
+        <div><span>Bounty</span><span>TBD Later</span></div>
+      </div>
+      <div class="lexxy-content">
+        <p>In-Scope Assets</p><ul><li>https://broken.example</li></ul>
+      </div></body></html>
+    HTML
+
+    pages = {
+      "https://bugbop.com/public-programs" => [list_html, 200],
+      "https://bugbop.com/programs/11111111-1111-4111-8111-111111111111" => [public_paused_detail, 200],
+      "https://bugbop.com/programs/22222222-2222-4222-8222-222222222222" => [restricted_tuple_detail, 200],
+      "https://bugbop.com/programs/33333333-3333-4333-8333-333333333333" => [swag_sync_detail, 200],
+      "https://bugbop.com/programs/44444444-4444-4444-8444-444444444444" => [policy_only_detail, 200],
+      "https://bugbop.com/programs/55555555-5555-4555-8555-555555555555" => [broken_bounty_detail, 200]
+    }
+    bb.define_singleton_method(:fetch) do |url|
+      raise "should not fetch skipped test program" if url.include?("555f7538-f1de-486c-b0d3-8c9b1ba79eac")
+
+      pages.fetch(url)
+    end
+
+    programs = bb.scrape
+    assert_equal 3, programs.length
+    assert_equal(
+      [
+        "bugbop-44444444-4444-4444-8444-444444444444",
+        "bugbop-55555555-5555-4555-8555-555555555555"
+      ],
+      bb.failed_ids
+    )
+
+    p1 = programs.find { |p| p["id"] == "bugbop-11111111-1111-4111-8111-111111111111" }
+    assert_equal "open", p1["submission_state"]
+    assert_equal false, p1["offers_bounties"]
+    assert_nil p1["reward_min"]
+    assert_nil p1["reward_max"]
+    assert_nil p1["reward_currency"]
+    assert_equal "unknown", p1["safe_harbor"]
+    assert_equal "ID", p1["country_code"]
+    assert_equal 2, p1["scope_in_count"]
+    assert_equal 1, p1["scope_out_count"]
+
+    p2 = programs.find { |p| p["id"] == "bugbop-22222222-2222-4222-8222-222222222222" }
+    assert_equal "invite_only", p2["submission_state"]
+    assert_equal true, p2["offers_bounties"]
+    assert_equal 50, p2["reward_min"]
+    assert_equal 25_000, p2["reward_max"]
+    assert_equal "USD", p2["reward_currency"]
+    assert_equal "unknown", p2["safe_harbor"]
+    assert_equal 3, p2["scope_in_count"]
+    assert_equal 2, p2["scope_out_count"]
+
+    p3 = programs.find { |p| p["id"] == "bugbop-33333333-3333-4333-8333-333333333333" }
+    assert_equal "open", p3["submission_state"]
+    assert_equal false, p3["offers_bounties"]
+    assert_nil p3["reward_max"]
+    assert_equal 1, p3["scope_in_count"]
+    assert_equal 2, p3["scope_out_count"]
+  end
 end
