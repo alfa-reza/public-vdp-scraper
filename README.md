@@ -1,42 +1,86 @@
 # vdp-atlas-scraper
 
-Scrapes public bug bounty and vulnerability disclosure programs from
-bug bounty platforms and writes them as normalized JSON, one file per
-platform, for the [VDP Atlas](https://github.com/alfa-reza/vdp-atlas)
-platform dataset.
+[![CircleCI](https://dl.circleci.com/status-badge/img/circleci/Vudu9MpoarwXHDeg4LDXw7/FFbjtPzXd3m2tACKMordgH/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/circleci/Vudu9MpoarwXHDeg4LDXw7/FFbjtPzXd3m2tACKMordgH/tree/main)
+[![Platforms](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Falfa-reza%2Fvdp-atlas-scraper%2Fcontents%2Flib%2Fvdp_atlas_scraper%2Fplatforms&query=%24.length&label=platforms&color=2563eb)](#supported-platforms)
+[![Ruby](https://img.shields.io/badge/ruby-%3E%3D%203.2-CC342D?logo=ruby&logoColor=white)](Gemfile)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Written in Ruby, modeled on
-[arkadiyt/bounty-targets](https://github.com/arkadiyt/bounty-targets):
-one scraper class per platform under
-`lib/vdp_atlas_scraper/platforms/`, shared HTTP and normalization
-helpers, and a small CLI.
+Automated Ruby scraper for public bug bounty and vulnerability disclosure programs, powering [VDP Atlas](https://github.com/alfa-reza/vdp-atlas).
 
-## Platforms
+Collects public program metadata and produces normalized JSON datasets for automated synchronization.
 
-HackerOne, Bugcrowd (bug bounty and VDP categories), Intigriti,
-YesWeHack, Immunefi, Bug Bounty CH (SignalFisher), GoBugFree, WhiteHub,
-Bugbase, RedStorm, and Secuna.
+> [!NOTE]
+> Data is intended for program discovery only. Always verify current scope, rewards, eligibility, and policy terms directly on the host platform before testing.
 
-RedStorm sits behind a Cloudflare bot check and Secuna pages are
-JS-rendered, so both are fetched through the
-[Firecrawl](https://docs.firecrawl.dev/sdks/ruby) Ruby SDK with the
-stealth proxy when `FIRECRAWL_API_KEY` is set. SignalFisher uses the
-same key to also list bug bounty programs that its public API omits.
+## Supported Platforms
+
+| Platform | CLI key | Firecrawl |
+|---|---|---|
+| [Bugbase](https://bugbase.ai/programs) | `bugbase` | — |
+| [Bugbop](https://bugbop.com/public-programs) | `bugbop` | — |
+| [Bugcrowd](https://bugcrowd.com/engagements) | `bugcrowd` | — |
+| [Bug Bounty CH / SignalFisher](https://app.signalfisher.com/public/engagement/list) | `bugbountych` | Optional |
+| [GoBugFree](https://gobugfree.com/programs) | `gobugfree` | — |
+| [HackenProof](https://hackenproof.com/programs) | `hackenproof` | — |
+| [HackerOne](https://hackerone.com/directory/programs) | `hackerone` | — |
+| [Immunefi](https://immunefi.com/bug-bounty/) | `immunefi` | — |
+| [Intigriti](https://www.intigriti.com/programs) | `intigriti` | — |
+| [IssueHunt](https://issuehunt.io/programs) | `issuehunt` | — |
+| [RedStorm](https://www.redstorm.io/program) | `redstorm` | Required when gated |
+| [Secuna](https://platform.secuna.io/programs) | `secuna` | Required |
+| [Standoff365](https://bugbounty.standoff365.com/en-US/programs) | `standoff365` | — |
+| [WhiteHub](https://whitehub.net/programs) | `whitehub` | — |
+| [YesWeHack](https://yeswehack.com/programs) | `yeswehack` | — |
 
 ## Usage
+
+Install dependencies and run the CLI:
 
 ```sh
 bundle install
 bundle exec ruby bin/vdp-atlas-scraper --platform all --out data/platforms
-bundle exec ruby bin/vdp-atlas-scraper --platform hackerone --limit 3 --out /tmp/out
+bundle exec ruby bin/vdp-atlas-scraper --platform issuehunt --limit 5 --out tracks
 ```
 
-Each run writes `<platform>.json` files whose records match the VDP
-Atlas platform schema: id, platform, name, program URL, website,
-country (derived passively from domains), bounty range, safe harbor
-status as stated by the platform, in/out scope assets, submission
-state, and sync date.
+CLI options:
+
+- `-p`, `--platform NAME` — Platform key from the table above, or `all` (default: `all`)
+- `-o`, `--out DIR` — Output directory (default: `.`)
+- `-l`, `--limit N` — Maximum programs per platform, `0` for all (default: `0`)
+
+> [!IMPORTANT]
+> Use `--limit` for local testing only. Limited runs do not automatically mark `<platform>.meta.json` as `partial`, so outputs generated with `--limit` must not be used for production synchronization.
+
+Optional environment variables are documented in [`.env.example`](.env.example).
+
+## Output
+
+Each successful scrape produces two files:
+
+| File | Description |
+|---|---|
+| `<platform>.json` | Normalized program dataset |
+| `<platform>.meta.json` | Scrape integrity metadata used during synchronization |
+
+Datasets follow the VDP Atlas platform schema. Partial scrape metadata helps preserve existing records when individual program requests fail.
+
+## Testing & CI
+
+Run syntax checks and test suites locally:
+
+```sh
+for file in bin/vdp-atlas-scraper \
+  lib/vdp_atlas_scraper.rb \
+  lib/vdp_atlas_scraper/*.rb \
+  lib/vdp_atlas_scraper/platforms/*.rb; do
+  ruby -c "$file" || exit 1
+done
+bundle exec ruby -Ilib:test test/test_scraper_regressions.rb
+python3 -m unittest discover -s test -p 'test_*.py' -v
+```
+
+CircleCI validates pull requests and pushes via `lint-and-test`, and syncs updated platform datasets to `alfa-reza/vdp-atlas` via `platform-sync` ([`.circleci/config.yml`](.circleci/config.yml)).
 
 ## License
 
-Apache-2.0. The Firecrawl Ruby SDK dependency is MIT-licensed.
+Apache-2.0. See [`NOTICE`](NOTICE) for third-party attributions and dependency notices.
