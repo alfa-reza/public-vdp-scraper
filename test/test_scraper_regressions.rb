@@ -718,4 +718,254 @@ class TestScraperRegressions < Minitest::Test
     assert_equal "RUB", p3["reward_currency"]
     assert_equal "invite_only", p3["submission_state"]
   end
+
+  def test_issuehunt_scrapes_directory_api_with_json_fixtures
+    stub_http = Object.new
+
+    bounty_id = "11111111-1111-4111-8111-111111111111"
+    app_id = "22222222-2222-4222-8222-222222222222"
+    points_id = "33333333-3333-4333-8333-333333333333"
+    vdp_frozen_id = "44444444-4444-4444-8444-444444444444"
+    invite_id = "55555555-5555-4555-8555-555555555555"
+    deleted_id = "66666666-6666-4666-8666-666666666666"
+    broken_id = "77777777-7777-4777-8777-777777777777"
+
+    vrt_entries = Array.new(30) do |i|
+      { "id" => "vrt-#{i}", "criticality" => "high", "vrtId" => "rule_#{i}" }
+    end
+
+    page1_json = {
+      "page" => 1,
+      "perPage" => 4,
+      "total" => 8,
+      "data" => [
+        {
+          "id" => bounty_id,
+          "slug" => "bitFlyer",
+          "name" => "Public Bug Bounty Program",
+          "type" => "bounty",
+          "visibility" => "public",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "creditSystem" => nil,
+          "organization" => { "id" => "org-1", "name" => "bitFlyer" },
+          "rewards" => {
+            "criticalityRewards" => {
+              "informational" => { "from" => 100, "to" => 500 },
+              "low" => { "from" => 0, "to" => 1000 },
+              "medium" => { "from" => 0, "to" => 10_000 },
+              "high" => { "from" => 5000, "to" => 30_000 }
+            },
+            "vrts" => []
+          },
+          "scopeGroups" => [
+            {
+              "id" => "sg-1",
+              "type" => %w[domain],
+              "identifier" => "app.example.co.jp, api.example.co.jp",
+              "scopes" => vrt_entries
+            }
+          ],
+          "contents" => [
+            {
+              "language" => "en",
+              "guidelines" => "# Notice of Temporary Suspension\n\nOut of Scope: legacy.gov.jp"
+            }
+          ]
+        },
+        {
+          "id" => app_id,
+          "slug" => "finatext-App",
+          "name" => "Finatext Holdings Bug Bounty Program",
+          "type" => "bounty",
+          "visibility" => "application",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "creditSystem" => nil,
+          "organization" => { "id" => "org-2", "name" => "Finatext Holdings Ltd." },
+          "rewards" => nil,
+          "scopeGroups" => []
+        },
+        {
+          "id" => invite_id,
+          "slug" => "private-invite",
+          "name" => "Invite Program",
+          "type" => "bounty",
+          "visibility" => "invite",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "scopeGroups" => []
+        },
+        {
+          "id" => deleted_id,
+          "slug" => "removed-prog",
+          "name" => "Deleted Program",
+          "type" => "vdp",
+          "visibility" => "public",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => true,
+          "scopeGroups" => []
+        }
+      ]
+    }.to_json
+
+    page2_json = {
+      "page" => 2,
+      "perPage" => 4,
+      "total" => 8,
+      "data" => [
+        {
+          "id" => bounty_id,
+          "slug" => "bitFlyer",
+          "name" => "Duplicate Cross-Page Entry",
+          "type" => "bounty",
+          "visibility" => "public",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "scopeGroups" => []
+        },
+        {
+          "id" => points_id,
+          "slug" => "PointsOnly",
+          "name" => "Points Program",
+          "type" => "bounty",
+          "visibility" => "public",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "creditSystem" => "point",
+          "organization" => { "id" => "org-3", "name" => "UniOrg" },
+          "rewards" => {
+            "criticalityRewards" => {
+              "low" => { "from" => 100, "to" => 500 }
+            },
+            "vrts" => []
+          },
+          "scopeGroups" => [
+            {
+              "id" => "sg-2",
+              "type" => %w[domain],
+              "identifier" => "*uni.ac.jp portal.uni.ac.jp",
+              "scopes" => [{ "id" => "s1", "criticality" => "flex" }]
+            }
+          ]
+        },
+        {
+          "id" => vdp_frozen_id,
+          "slug" => "GovVDP",
+          "name" => "Vulnerability Disclosure Program",
+          "type" => "vdp",
+          "visibility" => "public",
+          "activated" => false,
+          "frozen" => true,
+          "deleted" => false,
+          "organization" => { "id" => "org-4", "name" => "Agency Japan" },
+          "rewards" => nil,
+          "scopeGroups" => [
+            {
+              "id" => "sg-3",
+              "type" => %w[other],
+              "identifier" => "Public portal (portal.city.lg.jp)",
+              "scopes" => [{ "id" => "s2", "criticality" => "flex" }]
+            },
+            {
+              "id" => "sg-empty",
+              "type" => %w[domain],
+              "identifier" => "   ",
+              "scopes" => [{ "id" => "s3", "criticality" => "flex" }]
+            }
+          ]
+        },
+        {
+          "id" => broken_id,
+          "slug" => "broken-rewards",
+          "name" => "Broken Rewards",
+          "type" => "bounty",
+          "visibility" => "public",
+          "activated" => true,
+          "frozen" => false,
+          "deleted" => false,
+          "rewards" => "not-a-hash",
+          "scopeGroups" => []
+        }
+      ]
+    }.to_json
+
+    responses = {
+      "https://api.issuehunt.io/programs?page=1&perPage=200" => [200, page1_json],
+      "https://api.issuehunt.io/programs?page=2&perPage=200" => [200, page2_json]
+    }
+
+    stub_http.define_singleton_method(:get) do |url, headers: {}|
+      status, body = responses.fetch(url) { raise "unexpected URL: #{url}" }
+      VdpAtlasScraper::HttpClient::Response.new(status, body, {})
+    end
+
+    scraper = VdpAtlasScraper::Platforms::Issuehunt.new(http: stub_http)
+    programs = scraper.scrape
+
+    assert_equal 4, programs.length
+    assert_equal ["issuehunt-#{broken_id}"], scraper.failed_ids
+
+    p1 = programs.find { |p| p["id"] == "issuehunt-#{bounty_id}" }
+    assert_equal "issuehunt", p1["platform"]
+    assert_equal "bitFlyer - Public Bug Bounty Program", p1["name"]
+    assert_equal "https://issuehunt.io/programs/bitFlyer", p1["program_url"]
+    assert_nil p1["website"]
+    assert_equal "JP", p1["country_code"]
+    assert_equal "unknown", p1["org_type"]
+    assert_equal "unknown", p1["safe_harbor"]
+    assert_equal true, p1["offers_bounties"]
+    assert_equal 5000, p1["reward_min"]
+    assert_equal 30_000, p1["reward_max"]
+    assert_equal "JPY", p1["reward_currency"]
+    # 2 expanded host targets, not 30 VRT entries.
+    assert_equal 2, p1["scope_in_count"]
+    assert_equal 0, p1["scope_out_count"]
+    assert_equal "open", p1["submission_state"]
+
+    p2 = programs.find { |p| p["id"] == "issuehunt-#{app_id}" }
+    assert_equal "Finatext Holdings Bug Bounty Program", p2["name"]
+    assert_equal "https://issuehunt.io/programs/finatext-App", p2["program_url"]
+    assert_equal true, p2["offers_bounties"]
+    assert_nil p2["reward_min"]
+    assert_nil p2["reward_max"]
+    assert_nil p2["reward_currency"]
+    assert_equal "invite_only", p2["submission_state"]
+
+    p3 = programs.find { |p| p["id"] == "issuehunt-#{points_id}" }
+    assert_equal false, p3["offers_bounties"]
+    assert_nil p3["reward_min"]
+    assert_nil p3["reward_max"]
+    assert_nil p3["reward_currency"]
+    assert_equal "JP", p3["country_code"]
+    assert_equal "education", p3["org_type"]
+    assert_equal 2, p3["scope_in_count"]
+
+    p4 = programs.find { |p| p["id"] == "issuehunt-#{vdp_frozen_id}" }
+    assert_equal "Agency Japan - Vulnerability Disclosure Program", p4["name"]
+    assert_equal "JP", p4["country_code"]
+    assert_equal "government", p4["org_type"]
+    assert_equal false, p4["offers_bounties"]
+    assert_equal 1, p4["scope_in_count"]
+    assert_equal "paused", p4["submission_state"]
+
+    # Partial page failure must raise rather than returning a truncated list.
+    failing_http = Object.new
+    failing_http.define_singleton_method(:get) do |url, headers: {}|
+      if url.include?("page=1")
+        VdpAtlasScraper::HttpClient::Response.new(200, page1_json, {})
+      else
+        VdpAtlasScraper::HttpClient::Response.new(500, "upstream error", {})
+      end
+    end
+    assert_raises(RuntimeError) do
+      VdpAtlasScraper::Platforms::Issuehunt.new(http: failing_http).scrape
+    end
+  end
 end
