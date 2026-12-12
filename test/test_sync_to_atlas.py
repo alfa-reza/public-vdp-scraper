@@ -195,6 +195,12 @@ class TestSyncToAtlas(unittest.TestCase):
             self.assertTrue((dest / "hackerone-hosted.json").is_file())
             self.assertTrue((dest / "hackerone-external.json").is_file())
 
+    def test_commit_message_omits_trigger_label(self):
+        self.assertEqual(
+            "chore(platforms): sync automated platform listings (2026-12-12)",
+            sync_to_atlas.build_commit_message("2026-12-12"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

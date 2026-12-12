@@ -25,9 +25,13 @@ from datetime import datetime, timezone
 
 ATLAS_REPO = os.environ.get("ATLAS_REPO", "alfa-reza/vdp-atlas")
 SYNC_BRANCH = os.environ.get("SYNC_BRANCH", "main").strip() or "main"
-SYNC_TRIGGER = os.environ.get("SYNC_TRIGGER", "scheduled").strip() or "scheduled"
 BOT_NAME = "lilac-pony"
 BOT_EMAIL = "235009506+lilac-pony@users.noreply.github.com"
+
+
+def build_commit_message(sync_date: str | None = None) -> str:
+    date_str = sync_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return f"chore(platforms): sync automated platform listings ({date_str})"
 
 
 def gh_api(method: str, path: str, token: str, payload: dict | None = None) -> dict:
@@ -196,8 +200,7 @@ def main() -> int:
             print("Nothing staged after git add; skipping sync.")
             return 0
 
-        sync_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        commit_msg = f"chore(platforms): sync automated platform listings ({sync_date}, {SYNC_TRIGGER})"
+        commit_msg = build_commit_message()
         subprocess.run(
             ["git", "commit", "-m", commit_msg],
             cwd=repo_dir,
