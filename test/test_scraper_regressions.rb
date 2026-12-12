@@ -495,4 +495,227 @@ class TestScraperRegressions < Minitest::Test
     assert_equal 1, p3["scope_in_count"]
     assert_equal 2, p3["scope_out_count"]
   end
+
+  def test_standoff365_scrapes_api_and_ssr_with_json_fixtures
+    stub_http = Object.new
+    dynamic_build_id = "testBuild123"
+    rotated_build_id = "rotatedBuild456"
+
+    page1_json = {
+      "items" => [
+        {
+          "id" => 414, "slug" => "flowwow", "name" => "Flowwow RU",
+          "status" => "published", "terms" => "only_vuln",
+          "visibility" => "public", "withConfirmation" => false,
+          "needsConfirmation" => false, "finished" => false,
+          "archivedAt" => nil, "reportsForbidden" => false,
+          "rewardKind" => "money", "standoffTriage" => false,
+          "triageType" => "full", "hasTriagers" => true
+        },
+        {
+          "id" => 86, "slug" => "gov_portal", "name" => "Gov Portal RU",
+          "status" => "published", "terms" => "only_vuln",
+          "visibility" => "public", "withConfirmation" => false,
+          "needsConfirmation" => false, "finished" => false,
+          "archivedAt" => nil, "reportsForbidden" => false,
+          "rewardKind" => "money", "standoffTriage" => false,
+          "triageType" => "no", "hasTriagers" => nil
+        },
+        {
+          "id" => 683, "slug" => "wildberries_ns", "name" => "Wildberries NTE",
+          "status" => "published", "terms" => "only_risks",
+          "visibility" => "public", "withConfirmation" => false,
+          "rewardKind" => "money"
+        }
+      ],
+      "page" => 1, "total" => 2, "totalEntries" => 5
+    }.to_json
+
+    page2_json = {
+      "items" => [
+        {
+          "id" => 689, "slug" => "metascan", "name" => "METASCAN",
+          "status" => "published", "terms" => "only_vuln",
+          "visibility" => "public", "withConfirmation" => true,
+          "needsConfirmation" => true, "finished" => false,
+          "archivedAt" => nil, "reportsForbidden" => false,
+          "rewardKind" => "money", "standoffTriage" => false,
+          "triageType" => "no", "hasTriagers" => nil
+        },
+        {
+          "id" => 999, "slug" => "broken_prog", "name" => "Broken Scope",
+          "status" => "published", "terms" => "only_vuln",
+          "visibility" => "public", "withConfirmation" => false,
+          "finished" => false, "archivedAt" => nil,
+          "reportsForbidden" => false, "rewardKind" => "money"
+        },
+        {
+          "id" => 17, "slug" => "old_archived", "name" => "Old Archived",
+          "status" => "archived", "terms" => "only_vuln",
+          "visibility" => "public", "withConfirmation" => false,
+          "finished" => true, "archivedAt" => "2024-08-09T14:03:53Z"
+        }
+      ],
+      "page" => 2, "total" => 2, "totalEntries" => 5
+    }.to_json
+
+    programs_html = %(<html lang="en-US"><script id="__NEXT_DATA__" type="application/json">#{
+      { "buildId" => dynamic_build_id, "props" => { "pageProps" => {} } }.to_json
+    }</script></html>)
+
+    flowwow_ssr = {
+      "pageProps" => {
+        "program" => { "id" => 414, "name" => "Flowwow" },
+        "reward" => {
+          "currency" => "rub",
+          "onlyMaxPayment" => false,
+          "none" => { "minReward" => 0, "maxReward" => 5000 },
+          "low" => { "minReward" => 5000, "maxReward" => 10_000 },
+          "medium" => { "minReward" => 10_000, "maxReward" => 20_000 },
+          "high" => { "minReward" => 20_000, "maxReward" => 50_000 },
+          "critical" => { "minReward" => 50_000, "maxReward" => 70_000 }
+        }
+      }
+    }.to_json
+
+    gov_ssr_html = %(<html lang="en-US"><script id="__NEXT_DATA__" type="application/json">#{
+      {
+        "buildId" => rotated_build_id,
+        "props" => {
+          "pageProps" => {
+            "program" => { "id" => 86, "name" => "Portal Services" },
+            "reward" => {
+              "currency" => "rub",
+              "onlyMaxPayment" => true,
+              "none" => { "minReward" => 0, "maxReward" => 0 },
+              "low" => { "minReward" => 0, "maxReward" => 0 },
+              "critical" => { "minReward" => 0, "maxReward" => 250_000 }
+            }
+          }
+        }
+      }.to_json
+    }</script></html>)
+
+    metascan_ssr = {
+      "pageProps" => {
+        "program" => { "id" => 689, "name" => "METASCAN" },
+        "reward" => {
+          "currency" => "rub",
+          "onlyMaxPayment" => false,
+          "none" => { "minReward" => 0, "maxReward" => 0 },
+          "low" => { "minReward" => 0, "maxReward" => 30_000 },
+          "critical" => { "minReward" => 250_000, "maxReward" => 500_000 }
+        }
+      }
+    }.to_json
+
+    broken_ssr = {
+      "pageProps" => {
+        "program" => { "id" => 999, "name" => "Broken Scope" },
+        "reward" => {
+          "currency" => "rub",
+          "onlyMaxPayment" => false,
+          "low" => { "minReward" => 1000, "maxReward" => 5000 }
+        }
+      }
+    }.to_json
+
+    flowwow_scopes = [
+      {
+        "programId" => 414,
+        "severity" => "none",
+        "appTypeName" => "Domain",
+        "scope" => "https://flowwow.com/\napis.flowwow.com"
+      },
+      {
+        "programId" => 414,
+        "severity" => "none",
+        "appTypeName" => "Android: Play Store",
+        "scope" => "https://play.google.com/store/apps/details?id=com.flowwow"
+      }
+    ].to_json
+
+    gov_scopes = [
+      {
+        "programId" => 86,
+        "severity" => "critical",
+        "appTypeName" => "Domain",
+        "scope" => "portal.gov.ru\napi.gov.ru"
+      },
+      {
+        "programId" => 86,
+        "severity" => "none",
+        "appTypeName" => "Wildcard",
+        "scope" => "Out-of-Scope\n\\*-legacy.gov.ru\nstandoff365 note https://bugbounty.standoff365.com/programs/other"
+      }
+    ].to_json
+
+    responses = {
+      "https://api.standoff365.com/api/bug-bounty/program?page=1" => [200, page1_json],
+      "https://api.standoff365.com/api/bug-bounty/program?page=2" => [200, page2_json],
+      "https://bugbounty.standoff365.com/en-US/programs" => [200, programs_html],
+      "https://bugbounty.standoff365.com/_next/data/#{dynamic_build_id}/en-US/programs/flowwow.json" => [200, flowwow_ssr],
+      "https://api.standoff365.com/api/bug-bounty/program/scope?program_id=414&sort=severity" => [200, flowwow_scopes],
+      "https://bugbounty.standoff365.com/_next/data/#{dynamic_build_id}/en-US/programs/gov_portal.json" => [404, "Not Found"],
+      "https://bugbounty.standoff365.com/en-US/programs/gov_portal" => [200, gov_ssr_html],
+      "https://api.standoff365.com/api/bug-bounty/program/scope?program_id=86&sort=severity" => [200, gov_scopes],
+      "https://bugbounty.standoff365.com/_next/data/#{rotated_build_id}/en-US/programs/metascan.json" => [200, metascan_ssr],
+      "https://bugbounty.standoff365.com/_next/data/#{rotated_build_id}/en-US/programs/broken_prog.json" => [200, broken_ssr],
+      "https://api.standoff365.com/api/bug-bounty/program/scope?program_id=999&sort=severity" => [500, "Server Error"]
+    }
+
+    stub_http.define_singleton_method(:get) do |url, headers: {}|
+      raise "should not request restricted scope for confirmation program" if url.include?("program_id=689")
+      raise "should not request NTE details under current schema" if url.include?("wildberries_ns") || url.include?("program_id=683")
+      raise "should not request archived program" if url.include?("old_archived")
+
+      status, body = responses.fetch(url) { raise "unexpected URL: #{url}" }
+      VdpAtlasScraper::HttpClient::Response.new(status, body, {})
+    end
+
+    scraper = VdpAtlasScraper::Platforms::Standoff365.new(http: stub_http)
+    programs = scraper.scrape
+
+    assert_equal 3, programs.length
+    assert_equal ["standoff365-999"], scraper.failed_ids
+
+    p1 = programs.find { |p| p["id"] == "standoff365-414" }
+    assert_equal "standoff365", p1["platform"]
+    assert_equal "Flowwow", p1["name"]
+    assert_nil p1["website"]
+    assert_equal "GLOBAL", p1["country_code"]
+    assert_equal "unknown", p1["safe_harbor"]
+    assert_equal true, p1["offers_bounties"]
+    assert_equal 5000, p1["reward_min"]
+    assert_equal 70_000, p1["reward_max"]
+    assert_equal "RUB", p1["reward_currency"]
+    assert_equal 3, p1["scope_in_count"]
+    assert_equal 0, p1["scope_out_count"]
+    assert_equal "open", p1["submission_state"]
+    assert_equal true, p1["managed"]
+
+    p2 = programs.find { |p| p["id"] == "standoff365-86" }
+    assert_equal "Portal Services", p2["name"]
+    assert_nil p2["website"]
+    assert_equal "RU", p2["country_code"]
+    assert_equal "government", p2["org_type"]
+    assert_nil p2["reward_min"]
+    assert_equal 250_000, p2["reward_max"]
+    assert_equal "RUB", p2["reward_currency"]
+    assert_equal 2, p2["scope_in_count"]
+    assert_equal 2, p2["scope_out_count"]
+    assert_equal "open", p2["submission_state"]
+    assert_equal false, p2["managed"]
+
+    p3 = programs.find { |p| p["id"] == "standoff365-689" }
+    assert_equal "METASCAN", p3["name"]
+    assert_nil p3["website"]
+    assert_equal "GLOBAL", p3["country_code"]
+    assert_equal "unknown", p3["safe_harbor"]
+    assert_equal true, p3["offers_bounties"]
+    assert_nil p3["reward_min"]
+    assert_equal 500_000, p3["reward_max"]
+    assert_equal "RUB", p3["reward_currency"]
+    assert_equal "invite_only", p3["submission_state"]
+  end
 end
