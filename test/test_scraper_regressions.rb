@@ -193,4 +193,142 @@ class TestScraperRegressions < Minitest::Test
   ensure
     ENV["FIRECRAWL_API_KEY"] = prev
   end
+
+  def test_hackenproof_scrapes_bounty_and_vdp_with_caches_and_failed_ids
+    hp = VdpAtlasScraper::Platforms::Hackenproof.new
+    company_calls = 0
+    responses = {
+      "https://hackenproof.com/programs-api/programs?not_audits=true&page=1&per_page=100" => [
+        {
+          "programs" => [
+            { "slug" => "acme-bounty", "title" => "Acme Bounty", "state" => "published", "status" => { "name" => "Active" }, "min_bounty" => "100.0", "max_bounty" => "50000.0", "managed_by_company_name" => "HackenProof" },
+            { "slug" => "forbidden-prog", "title" => "Forbidden Prog" }
+          ],
+          "next_page" => 2
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/programs?not_audits=true&page=2&per_page=100" => [
+        {
+          "programs" => [
+            { "slug" => "acme-closed", "title" => "Acme Closed", "state" => "published", "status" => { "name" => "Completed" }, "min_bounty" => "0.0", "max_bounty" => "0.0", "managed_by_company_name" => "Acme" }
+          ],
+          "next_page" => nil
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/vdp_programs?page=1&per_page=100" => [
+        {
+          "programs" => [
+            { "slug" => "uni-vdp", "title" => "Uni VDP", "program_type" => "vdp", "state" => "paused", "status" => { "name" => nil }, "managed_by_company_name" => "Hacken" }
+          ],
+          "next_page" => nil
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/programs/acme-bounty" => [
+        {
+          "slug" => "acme-bounty",
+          "title" => "Acme Bounty",
+          "company" => { "slug" => "acme" },
+          "min_bounty" => "100.0",
+          "max_bounty" => "50000.0",
+          "state" => "published",
+          "status" => { "name" => "Active" },
+          "managed_by_company_name" => "HackenProof",
+          "scopes" => [
+            { "target" => "app.acme.de", "out_of_scope" => false },
+            { "target" => "excluded.gov.uk", "out_of_scope" => true }
+          ]
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/programs/forbidden-prog" => ["Forbidden", 403],
+      "https://hackenproof.com/programs-api/programs/acme-closed" => [
+        {
+          "slug" => "acme-closed",
+          "title" => "Acme Closed",
+          "company" => { "slug" => "acme" },
+          "min_bounty" => "0.0",
+          "max_bounty" => "0.0",
+          "state" => "published",
+          "status" => { "name" => "Completed" },
+          "managed_by_company_name" => "",
+          "scopes" => [
+            { "target" => "legacy.acme.de", "out_of_scope" => false }
+          ]
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/vdp_programs/uni-vdp" => [
+        {
+          "slug" => "uni-vdp",
+          "title" => "Uni VDP",
+          "program_type" => "vdp",
+          "company" => { "slug" => "uni" },
+          "state" => "paused",
+          "status" => { "name" => nil },
+          "managed_by_company_name" => "Hacken",
+          "scopes" => [
+            { "target" => "https://portal.uni.ac.id", "out_of_scope" => false },
+            { "target" => "excluded.gov.uk", "out_of_scope" => true }
+          ]
+        }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/companies/acme" => [
+        { "website_link" => "https://acme.example.com/" }.to_json,
+        200
+      ],
+      "https://hackenproof.com/programs-api/companies/uni" => [
+        { "website_link" => "" }.to_json,
+        200
+      ]
+    }
+    hp.define_singleton_method(:fetch) do |url|
+      company_calls += 1 if url == "https://hackenproof.com/programs-api/companies/acme"
+      responses.fetch(url)
+    end
+
+    programs = hp.scrape
+    assert_equal ["hp-forbidden-prog"], hp.failed_ids
+    assert_equal 1, company_calls
+    assert_equal 3, programs.length
+
+    bounty, closed, vdp = programs
+    assert_equal "hp-acme-bounty", bounty["id"]
+    assert_equal "hackenproof", bounty["platform"]
+    assert_equal "https://hackenproof.com/programs/acme-bounty", bounty["program_url"]
+    assert_equal "https://acme.example.com/", bounty["website"]
+    assert_equal "GLOBAL", bounty["country_code"]
+    assert_equal "unknown", bounty["org_type"]
+    assert_equal true, bounty["offers_bounties"]
+    assert_equal 100.0, bounty["reward_min"]
+    assert_equal 50_000.0, bounty["reward_max"]
+    assert_equal "USD", bounty["reward_currency"]
+    assert_equal 1, bounty["scope_in_count"]
+    assert_equal 1, bounty["scope_out_count"]
+    assert_equal "open", bounty["submission_state"]
+    assert_equal true, bounty["managed"]
+
+    assert_equal "closed", closed["submission_state"]
+    assert_equal false, closed["managed"]
+    assert_equal true, closed["offers_bounties"]
+    assert_nil closed["reward_max"]
+    assert_nil closed["reward_currency"]
+
+    assert_equal "hp-uni-vdp", vdp["id"]
+    assert_equal "https://hackenproof.com/vdp-programs/uni-vdp", vdp["program_url"]
+    assert_nil vdp["website"]
+    assert_equal "ID", vdp["country_code"]
+    assert_equal "education", vdp["org_type"]
+    assert_equal false, vdp["offers_bounties"]
+    assert_nil vdp["reward_max"]
+    assert_equal "paused", vdp["submission_state"]
+    assert_equal true, vdp["managed"]
+
+    assert_nil hp.send(:normalize_website, "bad url with space")
+    assert_nil hp.send(:normalize_website, "https://user:pass@example.com")
+    assert_equal "https://example.org", hp.send(:normalize_website, "example.org")
+  end
 end
