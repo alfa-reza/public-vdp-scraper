@@ -12,7 +12,7 @@ module VdpAtlasScraper
 
     OPTIONAL_FIELDS = %w[policy_url disclosure_url contact_email].freeze
 
-    def self.program(preserve_nil: false, **attrs)
+    def self.program(preserve_nil: true, **attrs)
       record = {}
       FIELDS.each { |f| record[f] = attrs[f.to_sym] }
       OPTIONAL_FIELDS.each do |f|

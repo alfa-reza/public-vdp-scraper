@@ -20,7 +20,10 @@ module VdpAtlasScraper
       DOMAIN_RE = /(?:\*\.)?[a-z0-9-]+\.[a-z0-9.-]+\.[a-z]{2,}/
       APP_RE = /id=([a-z][a-z0-9._]+)/
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         list_md = fetch_markdown("https://www.redstorm.io/program")
         slugs = list_md.scan(LINK_RE).flatten.uniq
@@ -32,13 +35,20 @@ module VdpAtlasScraper
         programs = []
         slugs.each do |slug|
           program_url = "https://www.redstorm.io/program/#{slug}"
-          md = fetch_markdown(program_url)
-          program = map_program(slug, program_url, md)
-          if (range = cards[program["name"]]) && range[1].positive?
-            program["reward_min"] = range[0] if range[0].positive?
-            program["reward_max"] = range[1]
-            program["reward_currency"] = "IDR"
-            program["offers_bounties"] = true
+          program = begin
+            md = fetch_markdown(program_url)
+            prog = map_program(slug, program_url, md)
+            if (range = cards[prog["name"]]) && range[1].positive?
+              prog["reward_min"] = range[0] if range[0].positive?
+              prog["reward_max"] = range[1]
+              prog["reward_currency"] = "IDR"
+              prog["offers_bounties"] = true
+            end
+            prog
+          rescue StandardError => e
+            @failed_ids << Model.slugify("rs-#{slug}")
+            warn "redstorm: skipping #{slug}: #{e.class}: #{e.message}"
+            next
           end
           programs << program
           break if limit.positive? && programs.length >= limit

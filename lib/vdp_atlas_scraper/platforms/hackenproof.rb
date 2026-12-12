@@ -30,11 +30,14 @@ module VdpAtlasScraper
         "hackenproof"
       end
 
+      EXCLUDED_STATES = %w[completed finished ended closed disabled archived].freeze
+      EXCLUDED_TYPES = %w[audit audits hackathon challenge competition contest].freeze
+
       attr_reader :failed_ids
 
       def scrape(limit: 0)
         @failed_ids = []
-        @http = HttpClient.new
+        @http = HttpClient.new(pacing: 0.5)
         @company_websites = {}
         programs = []
         seen = {}
@@ -61,6 +64,7 @@ module VdpAtlasScraper
 
             items.each do |item|
               next unless item.is_a?(Hash)
+              next if excluded_program?(item)
 
               slug = item["slug"].to_s.strip
               next if slug.empty? || seen[slug]
@@ -73,6 +77,8 @@ module VdpAtlasScraper
                 warn "hackenproof: skipping #{slug}: #{e.class}: #{e.message}"
                 next
               end
+              next if program == :excluded
+
               if program.nil?
                 @failed_ids << Model.slugify("hp-#{slug}")
                 warn "hackenproof: skipping #{slug}: unavailable or forbidden"
@@ -112,6 +118,7 @@ module VdpAtlasScraper
 
         detail = JSON.parse(body)
         raise "unexpected detail payload for #{slug}" unless detail.is_a?(Hash)
+        return :excluded if excluded_program?(item, detail)
 
         map_program(src, item, detail, slug)
       end
@@ -186,6 +193,19 @@ module VdpAtlasScraper
         [true, r_min, r_max, currency]
       end
 
+      def excluded_program?(item, detail = nil)
+        src = detail || item
+        state = (detail&.dig("state") || item["state"]).to_s.strip.downcase
+        status_name = (detail&.dig("status", "name") || item.dig("status", "name")).to_s.strip.downcase
+        ptype = (detail&.dig("program_type") || item["program_type"]).to_s.strip.downcase
+        archived = src["archived"] == true || item["archived"] == true
+
+        archived ||
+          EXCLUDED_STATES.include?(state) ||
+          EXCLUDED_STATES.include?(status_name) ||
+          EXCLUDED_TYPES.include?(ptype)
+      end
+
       def derive_submission_state(item, detail)
         is_private = detail["private"].nil? ? item["private"] : detail["private"]
         return "invite_only" if is_private
@@ -194,7 +214,6 @@ module VdpAtlasScraper
         status_name = (detail.dig("status", "name") || item.dig("status", "name")).to_s.strip.downcase
 
         return "paused" if state == "paused" || status_name == "paused"
-        return "closed" if %w[completed finished ended].include?(status_name) || %w[finished closed].include?(state)
 
         "open"
       end
@@ -203,16 +222,17 @@ module VdpAtlasScraper
         return @company_websites[company_slug] if @company_websites.key?(company_slug)
 
         url = "#{BASE_URL}/companies/#{URI.encode_www_form_component(company_slug)}"
-        website = begin
-          body, status = fetch(url)
-          if status == 200
-            data = JSON.parse(body)
-            normalize_website(data["website_link"]) if data.is_a?(Hash)
-          end
-        rescue StandardError
-          nil
+        body, status = fetch(url)
+        if status == 404
+          @company_websites[company_slug] = nil
+          return nil
         end
+        raise "fetch company #{company_slug}: status #{status}" unless status == 200
 
+        data = JSON.parse(body)
+        raise "unexpected company payload for #{company_slug}" unless data.is_a?(Hash)
+
+        website = normalize_website(data["website_link"])
         @company_websites[company_slug] = website
       end
 

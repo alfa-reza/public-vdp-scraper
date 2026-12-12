@@ -13,7 +13,6 @@ module VdpAtlasScraper
 
       LIST_URL = "https://platform.secuna.io/programs"
       CARD_RE = /\[(Active|Ended)\\[\s\S]*?\]\(https:\/\/platform\.secuna\.io\/programs\/([0-9a-f-]{36})\)/
-      SAFE_HARBOR_RE = /safe harbor|not pursue or support any legal action|will not initiate or support legal action|not initiate or support legal action/i
       DOMAIN_RE = %r{(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|net|org|io|ph|asia|co|app|dev|me|info|biz|xyz|site|online|tech|ai|gg|to|cc|tv|ws|fm|ly|sh|am|be|de|uk|us|eu|id|sg|my|th|vn|jp|kr|in|au|ca|fr|nl|se|ch|es|it|pl|br|mx|ar|cl|pe|za|ng|ke|eg|ma|ae|sa|qa|kw|il|tr|ua|ru|cn|hk|tw|nz))\b}i
 
       attr_reader :failed_ids
@@ -90,10 +89,13 @@ module VdpAtlasScraper
           reward_min = amounts.reject { |a| a.zero? }.min
         end
 
-        in_domains, out_domains = parse_scope_domains(md)
+        in_domains, out_domains, has_in_section, has_out_section = parse_scope_domains(md)
         scope_in = in_domains.map { |d| Model.asset(d, "domain") }
         scope_out = out_domains.map { |d| Model.asset(d, "domain") }
         website = in_domains.first ? "https://#{in_domains.first}" : nil
+
+        scope_in_count = has_in_section && !scope_in.empty? ? scope_in.length : nil
+        scope_out_count = has_out_section && !scope_out.empty? ? scope_out.length : nil
 
         Model.program(
           id: "sec-#{card[:uuid][0, 8]}",
@@ -108,9 +110,9 @@ module VdpAtlasScraper
           reward_min: reward_min,
           reward_max: reward_max,
           reward_currency: reward_max.nil? ? nil : "USD",
-          safe_harbor: md.match?(SAFE_HARBOR_RE) ? "stated" : "unknown",
-          scope_in_count: scope_in.length,
-          scope_out_count: scope_out.length,
+          safe_harbor: "unknown",
+          scope_in_count: scope_in_count,
+          scope_out_count: scope_out_count,
           submission_state: card[:protected] ? "invite_only" : "open",
           managed: false
         )
@@ -121,6 +123,8 @@ module VdpAtlasScraper
         out_lines = []
         mode = :none
         scope_level = 0
+        has_in_section = false
+        has_out_section = false
 
         md.to_s.each_line do |raw_line|
           line = raw_line.strip
@@ -135,10 +139,12 @@ module VdpAtlasScraper
             when /\A(out[- ]?of[- ]?scope|not in scope|excluded(?:\s+targets)?)\s*:?\z/i
               mode = :out
               scope_level = effective_level
+              has_out_section = true
               next
             when /\A(in[- ]?scope|eligible\s+targets|scope|targets)\s*:?\z/i
               mode = :in
               scope_level = effective_level
+              has_in_section = true
               next
             else
               if level.positive? && effective_level <= scope_level
@@ -154,7 +160,7 @@ module VdpAtlasScraper
 
         out_domains = extract_domains(out_lines.join)
         in_domains = extract_domains(in_lines.join) - out_domains
-        [in_domains, out_domains]
+        [in_domains, out_domains, has_in_section, has_out_section]
       end
 
       def extract_domains(text)

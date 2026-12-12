@@ -10,6 +10,7 @@ Features:
 - Auto-merge: opens a non-draft PR on sync/platforms and enables GitHub
   auto-merge so changes land cleanly before the 00:00 UTC mirror job.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -79,13 +80,20 @@ def merge_preserved_records(new_doc: dict, old_progs: list, meta: dict) -> list:
         if not isinstance(old_p, dict):
             continue
         pid = old_p.get("id")
-        if not pid or pid in new_by_id:
+        if not pid:
             continue
         if pid in failed_ids:
-            new_progs.append(old_p)
-            new_by_id[pid] = old_p
-            preserved += 1
-        elif (
+            if pid in new_by_id:
+                idx = next((i for i, p in enumerate(new_progs) if isinstance(p, dict) and p.get("id") == pid), None)
+                if idx is not None and new_progs[idx] != old_p:
+                    new_progs[idx] = old_p
+                    new_by_id[pid] = old_p
+                    preserved += 1
+            else:
+                new_progs.append(old_p)
+                new_by_id[pid] = old_p
+                preserved += 1
+        elif pid not in new_by_id and (
             platform == "bugbountych"
             and enrichment_skipped
             and old_p.get("offers_bounties") is True
@@ -100,7 +108,73 @@ def merge_preserved_records(new_doc: dict, old_progs: list, meta: dict) -> list:
     return new_progs
 
 
-def sync_staged_files(staged_dir: pathlib.Path, dest_dir: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
+VALID_META_STATUSES = {"complete", "partial"}
+
+
+def validate_staged_metadata(
+    src: pathlib.Path, raw_bytes: bytes, new_doc: object, meta_path: pathlib.Path
+) -> tuple[dict | None, str | None]:
+    if not isinstance(new_doc, dict):
+        return None, "invalid JSON payload"
+    if not meta_path.is_file():
+        return None, "missing metadata"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as e:
+        return None, f"malformed metadata: {e}"
+    if not isinstance(meta, dict):
+        return None, "metadata must be an object"
+    if meta.get("platform") != src.stem or new_doc.get("platform") != src.stem:
+        return None, "metadata platform mismatch"
+    if meta.get("status") not in VALID_META_STATUSES:
+        return None, f"unrecognized metadata status: {meta.get('status')!r}"
+    if meta.get("limited") is True:
+        return None, "limited (--limit) output rejected for production sync"
+    if "sha256" in meta:
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if meta["sha256"] != actual_sha:
+            return None, "metadata sha256 mismatch"
+    if "program_count" in meta and meta["program_count"] != len(new_doc.get("programs", [])):
+        return None, "metadata program_count mismatch"
+    if "synced_at" in meta and meta["synced_at"] != new_doc.get("synced_at"):
+        return None, "metadata synced_at mismatch"
+    if "failed_ids" in meta and not isinstance(meta["failed_ids"], list):
+        return None, "metadata failed_ids must be a list"
+    return meta, None
+
+
+def validate_platform_candidate(new_doc: dict, filename: str, repo_dir: pathlib.Path) -> str | None:
+    validator_script = repo_dir / "scripts" / "validate_platforms.py"
+    if not validator_script.is_file():
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_data = pathlib.Path(tmp) / "data"
+        plat_dir = tmp_data / "platforms"
+        plat_dir.mkdir(parents=True)
+        countries = repo_dir / "data" / "countries.json"
+        if countries.is_file():
+            shutil.copy2(countries, tmp_data / "countries.json")
+        (plat_dir / filename).write_text(
+            json.dumps(new_doc, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            ["python3", str(validator_script), str(tmp_data)],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            msg = (proc.stdout + "\n" + proc.stderr).strip()
+            return msg.splitlines()[0] if msg else "schema validation failed"
+    return None
+
+
+def sync_staged_files(
+    staged_dir: pathlib.Path,
+    dest_dir: pathlib.Path,
+    repo_dir: pathlib.Path | None = None,
+) -> tuple[list[str], list[str], list[str]]:
     updated = []
     unchanged = []
     skipped_guard = []
@@ -108,10 +182,23 @@ def sync_staged_files(staged_dir: pathlib.Path, dest_dir: pathlib.Path) -> tuple
     for src in sorted(staged_dir.glob("*.json")):
         if src.name.endswith(".meta.json"):
             continue
-        new_doc = json.loads(src.read_text(encoding="utf-8"))
+        raw_bytes = src.read_bytes()
+        try:
+            new_doc = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            skipped_guard.append(f"{src.stem} (malformed JSON: {e})")
+            continue
+
         meta_path = src.with_suffix(".meta.json")
-        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
-        new_progs = new_doc.get("programs", [])
+        meta, meta_err = validate_staged_metadata(src, raw_bytes, new_doc, meta_path)
+        if meta_err or meta is None:
+            skipped_guard.append(f"{src.stem} ({meta_err})")
+            continue
+
+        new_progs = new_doc.get("programs")
+        if not isinstance(new_progs, list):
+            skipped_guard.append(f"{src.stem} (programs must be a list)")
+            continue
         dst = dest_dir / src.name
 
         if dst.is_file():
@@ -130,6 +217,12 @@ def sync_staged_files(staged_dir: pathlib.Path, dest_dir: pathlib.Path) -> tuple
         elif not new_progs:
             skipped_guard.append(f"{src.stem} (empty)")
             continue
+
+        if repo_dir is not None:
+            val_err = validate_platform_candidate(new_doc, src.name, repo_dir)
+            if val_err:
+                skipped_guard.append(f"{src.stem} (validation failed: {val_err})")
+                continue
 
         dst.write_text(json.dumps(new_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         updated.append(f"{src.stem}: {len(new_progs)}")
@@ -174,7 +267,7 @@ def main() -> int:
         dest_dir = repo_dir / "data" / "platforms"
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-        updated, unchanged, skipped_guard = sync_staged_files(staged_dir, dest_dir)
+        updated, unchanged, skipped_guard = sync_staged_files(staged_dir, dest_dir, repo_dir=repo_dir)
 
         if skipped_guard:
             print("Sanity guard preserved existing data for:", ", ".join(skipped_guard))

@@ -21,6 +21,12 @@ module VdpAtlasScraper
         "nbsp" => "\u00a0"
       }.freeze
 
+      SKIP_SLUGS = %w[
+        dyson-demo-vdp-engagement
+        testing-vdp-pro
+        umbrella-demo-vdp-pro
+      ].freeze
+
       def self.platform_name
         "bugcrowd"
       end
@@ -29,7 +35,9 @@ module VdpAtlasScraper
 
       # Fetches every bug-bounty engagement, stopping after limit
       # programs when limit > 0. Programs whose pages or brief documents
-      # respond 403 are skipped.
+      # respond 403 or lack a brief record a catalog fallback when identity
+      # is available and are tracked in failed_ids so prior full snapshots
+      # are preserved.
       def scrape(limit: 0)
         @failed_ids = []
         @http = HttpClient.new
@@ -59,16 +67,27 @@ module VdpAtlasScraper
               next if brief_url.empty? || seen[brief_url]
 
               seen[brief_url] = true
+              slug = slug_of(brief_url)
+              next if SKIP_SLUGS.include?(slug)
+
+              pid = Model.slugify("bc-#{slug}")
               program = begin
                 fetch_program(brief_url, today)
               rescue StandardError => e
-                @failed_ids << Model.slugify("bc-#{slug_of(brief_url)}")
+                @failed_ids << pid
                 warn "bugcrowd: skipping #{brief_url}: #{e.class}: #{e.message}"
                 next
               end
               if program.nil?
-                @failed_ids << Model.slugify("bc-#{slug_of(brief_url)}")
-                warn "bugcrowd: skipping #{brief_url}: incomplete or forbidden (403/missing brief)"
+                @failed_ids << pid
+                fallback = catalog_fallback(eng, brief_url)
+                if fallback
+                  warn "bugcrowd: using catalog fallback for #{brief_url} (403/missing brief)"
+                  programs << fallback
+                  return programs if limit.positive? && programs.length >= limit
+                else
+                  warn "bugcrowd: skipping #{brief_url}: incomplete or forbidden (403/missing brief)"
+                end
                 next
               end
 
@@ -82,6 +101,34 @@ module VdpAtlasScraper
       end
 
       private
+
+      def catalog_fallback(eng, brief_url)
+        name = eng["name"].to_s.strip
+        slug = slug_of(brief_url)
+        return nil if name.empty? || slug.empty?
+
+        program_url = brief_url.start_with?("/") ? "https://bugcrowd.com#{brief_url}" : "https://bugcrowd.com/#{brief_url}"
+        Model.program(
+          preserve_nil: true,
+          id: "bc-#{slug}",
+          platform: "bugcrowd",
+          name: name,
+          program_url: program_url,
+          website: nil,
+          country_code: "GLOBAL",
+          country_basis: "domain",
+          org_type: "unknown",
+          offers_bounties: nil,
+          reward_min: nil,
+          reward_max: nil,
+          reward_currency: nil,
+          safe_harbor: "unknown",
+          scope_in_count: nil,
+          scope_out_count: nil,
+          submission_state: nil,
+          managed: true
+        )
+      end
 
       # Fetches one engagement page and its brief document and maps it onto
       # the normalized schema. Returns nil when either request answered
@@ -166,7 +213,7 @@ module VdpAtlasScraper
           reward_min: reward_min,
           reward_max: reward_max,
           reward_currency: (reward_min.nil? && reward_max.nil?) ? nil : "USD",
-          safe_harbor: safe_harbor((brief_obj["safeHarborStatus"] || {})["status"].to_s),
+          safe_harbor: "unknown",
           scope_in_count: scope_in.length,
           scope_out_count: scope_out.length,
           submission_state: "open",
@@ -213,17 +260,6 @@ module VdpAtlasScraper
         p = endpoint.start_with?("/") ? endpoint[1..] : endpoint
         p = p[0...-5] if p.end_with?(".json")
         "https://bugcrowd.com/#{p}.json"
-      end
-
-      def safe_harbor(status)
-        case status.strip.downcase
-        when "full"
-          "stated"
-        when "partial"
-          "partial"
-        else
-          "unknown"
-        end
       end
 
       # path.Base(strings.TrimSuffix(briefURL, "/")) in Go.

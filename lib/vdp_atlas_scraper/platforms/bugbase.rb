@@ -139,9 +139,9 @@ module VdpAtlasScraper
         out_set = {}
         scope_out.each { |a| out_set[a["target"]] = true }
         scope_in = scope_in.reject { |a| out_set[a["target"]] }
-        domains = scope_host_candidates(scope_in, scope_out)
+        domains = scope_host_candidates(scope_in)
 
-        website = derive_website(scope_in, scope_out)
+        website = derive_website(scope_in)
 
         offers, reward_min, reward_max, currency = bounty_info(parsed)
 
@@ -434,10 +434,10 @@ module VdpAtlasScraper
         dedup
       end
 
-      def scope_host_candidates(scope_in, scope_out)
+      def scope_host_candidates(scope_in)
         hosts = []
         seen = {}
-        (scope_in + scope_out).each do |a|
+        scope_in.each do |a|
           h = host_of_url(a["target"])
           next if h.empty? || seen[h]
 
@@ -447,11 +447,8 @@ module VdpAtlasScraper
         hosts
       end
 
-      def derive_website(scope_in, scope_out)
+      def derive_website(scope_in)
         candidates = scope_in.select { |a| a["target"].start_with?("http://", "https://") }
-        if candidates.empty?
-          candidates = scope_out.select { |a| a["target"].start_with?("http://", "https://") }
-        end
         return nil if candidates.empty?
 
         host = host_of_url(candidates[0]["target"])

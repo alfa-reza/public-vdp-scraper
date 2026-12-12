@@ -16,8 +16,10 @@ module VdpAtlasScraper
       SCRIPT_RE = /<script\b[^>]*>.*?<\/script>/im
       STYLE_RE = /<style\b[^>]*>.*?<\/style>/im
       TAG_RE = /<[^>]+>/
-      CLOSED_RE = /^\s*(paused|closed|ended|inactive|tạm dừng|đã kết thúc|đã đóng|program paused|program closed|program ended|chương trình tạm dừng|chương trình đã kết thúc)\s*\.?\s*$/i
-      ENDED_PHRASE_RE = /\b((this|the) program (is|has been) (closed|ended)|program has (ended|closed)|chương trình đã (kết thúc|đóng|tạm dừng))\b/i
+      PAUSED_RE = /^\s*(paused|tạm dừng|program paused|chương trình tạm dừng)\s*\.?\s*$/i
+      PAUSED_PHRASE_RE = /\b(chương trình đã tạm dừng|program (is|has been) paused)\b/i
+      CLOSED_RE = /^\s*(closed|ended|inactive|đã kết thúc|đã đóng|program closed|program ended|chương trình đã kết thúc)\s*\.?\s*$/i
+      ENDED_PHRASE_RE = /\b((this|the) program (is|has been) (closed|ended)|program has (ended|closed)|chương trình đã (kết thúc|đóng))\b/i
       AMT_CURR_RE = /([0-9]+(?:[.,][0-9]+)*)\s*(USD|VND)\b/i
       CURR_AMT_RE = /\b(USD|VND)\s*([0-9]+(?:[.,][0-9]+)*)/i
       RANGE_RE = /([0-9]+(?:[.,][0-9]+)*)\s*-\s*([0-9]+(?:[.,][0-9]+)*)\s*(USD|VND)\b/i
@@ -28,14 +30,23 @@ module VdpAtlasScraper
       MOBILE_LABEL_RE = /\b(android|ios|mobile|package|bundle)\b/i
       THOUSAND_DOT_RE = /\A\d+(\.\d{3})+\z/
 
+      attr_reader :failed_ids
+
       def scrape(limit: 0)
+        @failed_ids = []
         @http = HttpClient.new
         today = Time.now.utc.strftime("%Y-%m-%d")
         programs = []
 
         slugs = directory
         slugs.each do |slug|
-          program = fetch_program(slug, today)
+          program = begin
+            fetch_program(slug, today)
+          rescue StandardError => e
+            @failed_ids << Model.slugify("wh-#{slug}")
+            warn "whitehub: skipping #{slug}: #{e.class}: #{e.message}"
+            next
+          end
           next if program.nil?
 
           programs << program
@@ -57,7 +68,6 @@ module VdpAtlasScraper
         visited = {}
         seen_slug = {}
         slugs = []
-        first_err = nil
 
         idx = 0
         while idx < queue.length
@@ -70,14 +80,11 @@ module VdpAtlasScraper
           visited[page_url] = true
           begin
             body, status = fetch(page_url)
-          rescue => e
-            first_err ||= "fetch programs list #{page_url}: #{e.message}"
-            next
+          rescue StandardError => e
+            raise "whitehub: incomplete directory fetch #{page_url}: #{e.message}"
           end
-          if status != 200
-            first_err ||= "fetch programs list #{page_url}: status #{status}"
-            next
-          end
+          raise "whitehub: incomplete directory fetch #{page_url}: status #{status}" unless status == 200
+
           page = body
           page.scan(SLUG_RE) do |m|
             slug = m[0].to_s.strip.downcase
@@ -94,30 +101,30 @@ module VdpAtlasScraper
             queue << resolved unless visited[resolved]
           end
         end
-        raise "whitehub: #{first_err}" if slugs.empty? && first_err
 
         slugs
       end
 
-      # Fetches one program; returns nil for programs that should be
-      # skipped: a non-200 detail page, a page with no parseable name,
-      # or a page whose status line indicates it is paused/closed/ended.
+      # Fetches one program; returns nil only for programs intentionally
+      # excluded (closed/ended/inactive). HTTP/parse/enrichment failures raise
+      # so scrape records them in failed_ids.
       def fetch_program(slug, today)
         detail_url = "https://whitehub.net/programs/#{slug}"
         begin
           body, status = fetch(detail_url)
-        rescue => e
-          raise "whitehub: fetch program #{slug}: #{e.message}"
+        rescue StandardError => e
+          raise "fetch program #{slug}: #{e.message}"
         end
-        return nil unless status == 200
+        raise "fetch program #{slug}: status #{status}" unless status == 200
 
         page = body
         name = name_from_title(title_text(page))
-        return nil if name.empty?
+        raise "missing program name for #{slug}" if name.empty?
 
         lines = visible_lines(page)
         return nil if closed?(lines)
 
+        submission_state = paused?(lines) ? "paused" : "open"
         reward_max, reward_currency, has_reward = reward_from_text(visible_text(lines))
 
         scope_in = []
@@ -125,9 +132,13 @@ module VdpAtlasScraper
         targets_url = "https://whitehub.net/en/programs/#{slug}/targets"
         begin
           tbody, tstatus = fetch(targets_url)
-          scope_in, scope_out = parse_targets_table(visible_lines(tbody)) if tstatus == 200
-        rescue StandardError
-          # Go ignores non-context fetch errors for the targets subpage.
+        rescue StandardError => e
+          raise "fetch targets #{slug}: #{e.message}"
+        end
+        if tstatus == 200
+          scope_in, scope_out = parse_targets_table(visible_lines(tbody))
+        elsif tstatus != 404
+          raise "fetch targets #{slug}: status #{tstatus}"
         end
         pol_in, pol_out = policy_scope(lines)
         scope_in = merge_assets(scope_in, pol_in, scope_out)
@@ -137,12 +148,14 @@ module VdpAtlasScraper
           bounty_url = "https://whitehub.net/en/programs/#{slug}/bounty"
           begin
             bbody, bstatus = fetch(bounty_url)
-            if bstatus == 200
-              amt, curr, ok = reward_from_bounty_text(visible_lines(bbody))
-              reward_max, reward_currency, has_reward = amt, curr, ok if ok
-            end
-          rescue StandardError
-            # Go ignores non-context fetch errors for the bounty subpage.
+          rescue StandardError => e
+            raise "fetch bounty #{slug}: #{e.message}"
+          end
+          if bstatus == 200
+            amt, curr, ok = reward_from_bounty_text(visible_lines(bbody))
+            reward_max, reward_currency, has_reward = amt, curr, ok if ok
+          elsif bstatus != 404
+            raise "fetch bounty #{slug}: status #{bstatus}"
           end
         end
 
@@ -177,7 +190,7 @@ module VdpAtlasScraper
           safe_harbor: "unknown",
           scope_in_count: scope_in.length,
           scope_out_count: scope_out.length,
-          submission_state: "open",
+          submission_state: submission_state,
           managed: true
         )
       end
@@ -294,6 +307,10 @@ module VdpAtlasScraper
 
       def closed?(lines)
         lines.any? { |ln| ln.match?(CLOSED_RE) || ln.match?(ENDED_PHRASE_RE) }
+      end
+
+      def paused?(lines)
+        lines.any? { |ln| ln.match?(PAUSED_RE) || ln.match?(PAUSED_PHRASE_RE) }
       end
 
       def reward_from_text(text)

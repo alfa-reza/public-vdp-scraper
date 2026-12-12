@@ -131,6 +131,10 @@ class TestSyncToAtlas(unittest.TestCase):
                 json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": [make_prog("ig-000")]}),
                 encoding="utf-8",
             )
+            (staged / "intigriti.meta.json").write_text(
+                json.dumps({"platform": "intigriti", "status": "complete", "failed_ids": [], "enrichment_skipped": False}),
+                encoding="utf-8",
+            )
 
             updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
             self.assertEqual([], updated)
@@ -180,8 +184,16 @@ class TestSyncToAtlas(unittest.TestCase):
                 json.dumps({"platform": "hackerone-hosted", "synced_at": "2026-12-12", "programs": [hosted]}),
                 encoding="utf-8",
             )
+            (staged / "hackerone-hosted.meta.json").write_text(
+                json.dumps({"platform": "hackerone-hosted", "status": "complete", "failed_ids": [], "enrichment_skipped": False}),
+                encoding="utf-8",
+            )
             (staged / "hackerone-external.json").write_text(
                 json.dumps({"platform": "hackerone-external", "synced_at": "2026-12-12", "programs": [external]}),
+                encoding="utf-8",
+            )
+            (staged / "hackerone-external.meta.json").write_text(
+                json.dumps({"platform": "hackerone-external", "status": "complete", "failed_ids": [], "enrichment_skipped": False}),
                 encoding="utf-8",
             )
 
@@ -200,6 +212,111 @@ class TestSyncToAtlas(unittest.TestCase):
             "chore(platforms): sync automated platform listings (2026-12-12)",
             sync_to_atlas.build_commit_message("2026-12-12"),
         )
+
+    def test_limited_output_rejected_for_production_sync(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            (staged / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": [make_prog("ig-000")]}),
+                encoding="utf-8",
+            )
+            (staged / "intigriti.meta.json").write_text(
+                json.dumps({"platform": "intigriti", "status": "partial", "limited": True, "failed_ids": []}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual([], updated)
+            self.assertEqual([], unchanged)
+            self.assertTrue(any("limited (--limit)" in s for s in skipped_guard))
+            self.assertFalse((dest / "intigriti.json").exists())
+
+    def test_missing_or_malformed_or_mismatched_metadata_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            (staged / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": [make_prog("ig-000")]}),
+                encoding="utf-8",
+            )
+            (staged / "bugcrowd.json").write_text(
+                json.dumps({"platform": "bugcrowd", "synced_at": "2026-12-12", "programs": [make_prog("bc-000")]}),
+                encoding="utf-8",
+            )
+            (staged / "bugcrowd.meta.json").write_text("{not valid json", encoding="utf-8")
+
+            (staged / "yeswehack.json").write_text(
+                json.dumps({"platform": "yeswehack", "synced_at": "2026-12-12", "programs": [make_prog("ywh-000")]}),
+                encoding="utf-8",
+            )
+            (staged / "yeswehack.meta.json").write_text(
+                json.dumps({"platform": "yeswehack", "status": "complete", "sha256": "0" * 64}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest)
+            self.assertEqual([], updated)
+            self.assertEqual([], unchanged)
+            self.assertTrue(any("missing metadata" in s for s in skipped_guard))
+            self.assertTrue(any("malformed metadata" in s for s in skipped_guard))
+            self.assertTrue(any("sha256 mismatch" in s for s in skipped_guard))
+
+    def test_invalid_platform_isolated_from_valid_platforms(self):
+        atlas_repo = pathlib.Path("/home/ubuntu/Project/atlas-vdp")
+        if not (atlas_repo / "scripts" / "validate_platforms.py").is_file():
+            self.skipTest("atlas-vdp sibling repo not present")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staged = root / "staged"
+            dest = root / "dest"
+            staged.mkdir()
+            dest.mkdir()
+
+            prior = make_prog("ywh-old")
+            prior["platform"] = "yeswehack"
+            (dest / "yeswehack.json").write_text(
+                json.dumps({"platform": "yeswehack", "synced_at": "2026-12-11", "programs": [prior]}),
+                encoding="utf-8",
+            )
+
+            invalid = make_prog("ywh-bad")
+            invalid["platform"] = "yeswehack"
+            invalid["submission_state"] = "disabled"
+            (staged / "yeswehack.json").write_text(
+                json.dumps({"platform": "yeswehack", "synced_at": "2026-12-12", "programs": [invalid]}),
+                encoding="utf-8",
+            )
+            (staged / "yeswehack.meta.json").write_text(
+                json.dumps({"platform": "yeswehack", "status": "complete", "failed_ids": []}),
+                encoding="utf-8",
+            )
+
+            valid = make_prog("ig-new")
+            (staged / "intigriti.json").write_text(
+                json.dumps({"platform": "intigriti", "synced_at": "2026-12-12", "programs": [valid]}),
+                encoding="utf-8",
+            )
+            (staged / "intigriti.meta.json").write_text(
+                json.dumps({"platform": "intigriti", "status": "complete", "failed_ids": []}),
+                encoding="utf-8",
+            )
+
+            updated, unchanged, skipped_guard = sync_to_atlas.sync_staged_files(staged, dest, repo_dir=atlas_repo)
+            self.assertEqual(["intigriti: 1"], updated)
+            self.assertEqual([], unchanged)
+            self.assertTrue(any("yeswehack (validation failed:" in s for s in skipped_guard))
+            preserved_ywh = json.loads((dest / "yeswehack.json").read_text(encoding="utf-8"))
+            self.assertEqual("ywh-old", preserved_ywh["programs"][0]["id"])
 
 
 if __name__ == "__main__":

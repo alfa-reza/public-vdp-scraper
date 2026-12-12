@@ -39,6 +39,8 @@ module VdpAtlasScraper
 
           items = dir["items"] || []
           items.each do |item|
+            next if item["disabled"] == true
+
             slug = item["slug"].to_s.strip
             next if slug.empty?
 
@@ -49,8 +51,9 @@ module VdpAtlasScraper
               warn "yeswehack: skipping #{slug}: #{e.class}: #{e.message}"
               next
             end
+            next if detail["disabled"] == true
 
-            submission_state = item["disabled"] ? "disabled" : "open"
+            submission_state = "open"
             reward_min = positive_or_nil(item["bounty_reward_min"])
             reward_max = positive_or_nil(item["bounty_reward_max"])
             reward_currency =

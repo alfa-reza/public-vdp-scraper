@@ -293,9 +293,9 @@ class TestScraperRegressions < Minitest::Test
     programs = hp.scrape
     assert_equal ["hp-forbidden-prog"], hp.failed_ids
     assert_equal 1, company_calls
-    assert_equal 3, programs.length
+    assert_equal 2, programs.length
 
-    bounty, closed, vdp = programs
+    bounty, vdp = programs
     assert_equal "hp-acme-bounty", bounty["id"]
     assert_equal "hackenproof", bounty["platform"]
     assert_equal "https://hackenproof.com/programs/acme-bounty", bounty["program_url"]
@@ -311,13 +311,9 @@ class TestScraperRegressions < Minitest::Test
     assert_equal "open", bounty["submission_state"]
     assert_equal true, bounty["managed"]
 
-    assert_equal "closed", closed["submission_state"]
-    assert_equal false, closed["managed"]
-    assert_equal true, closed["offers_bounties"]
-    assert_nil closed["reward_max"]
-    assert_nil closed["reward_currency"]
-
     assert_equal "hp-uni-vdp", vdp["id"]
+    assert_equal "paused", vdp["submission_state"]
+    assert_equal true, vdp["managed"]
     assert_equal "https://hackenproof.com/vdp-programs/uni-vdp", vdp["program_url"]
     assert_nil vdp["website"]
     assert_equal "ID", vdp["country_code"]
@@ -458,14 +454,19 @@ class TestScraperRegressions < Minitest::Test
     end
 
     programs = bb.scrape
-    assert_equal 3, programs.length
+    assert_equal 4, programs.length
     assert_equal(
       [
-        "bugbop-44444444-4444-4444-8444-444444444444",
         "bugbop-55555555-5555-4555-8555-555555555555"
       ],
       bb.failed_ids
     )
+
+    p4 = programs.find { |p| p["id"] == "bugbop-44444444-4444-4444-8444-444444444444" }
+    refute_nil p4
+    assert_nil p4["scope_in_count"]
+    assert_nil p4["scope_out_count"]
+    assert_equal "unknown", p4["safe_harbor"]
 
     p1 = programs.find { |p| p["id"] == "bugbop-11111111-1111-4111-8111-111111111111" }
     assert_equal "open", p1["submission_state"]
@@ -924,9 +925,9 @@ class TestScraperRegressions < Minitest::Test
     assert_equal 5000, p1["reward_min"]
     assert_equal 30_000, p1["reward_max"]
     assert_equal "JPY", p1["reward_currency"]
-    # 2 expanded host targets, not 30 VRT entries.
+    # 2 expanded host targets, not 30 VRT entries; unknown out-of-scope stays nil.
     assert_equal 2, p1["scope_in_count"]
-    assert_equal 0, p1["scope_out_count"]
+    assert_nil p1["scope_out_count"]
     assert_equal "open", p1["submission_state"]
 
     p2 = programs.find { |p| p["id"] == "issuehunt-#{app_id}" }
@@ -1255,5 +1256,226 @@ class TestScraperRegressions < Minitest::Test
     assert_nil p2["policy_url"]
     assert_nil p2["contact_email"]
     assert_equal "GLOBAL", p2["country_code"]
+  end
+
+  def test_model_preserves_null_fields_by_default
+    rec = VdpAtlasScraper::Model.program(
+      id: "test-1",
+      platform: "issuehunt",
+      name: "Test",
+      program_url: "https://issuehunt.io/programs/test",
+      offers_bounties: nil,
+      scope_in_count: nil,
+      scope_out_count: nil,
+      submission_state: nil,
+      managed: false
+    )
+    assert_nil rec["offers_bounties"]
+    assert_nil rec["scope_in_count"]
+    assert_nil rec["scope_out_count"]
+    assert_nil rec["submission_state"]
+    assert_equal "unknown", rec["safe_harbor"]
+  end
+
+  def test_hackerone_pagination_rejects_missing_page_info_and_repeated_cursor
+    stub_http = Object.new
+    stub_http.define_singleton_method(:get) do |_url, **_opts|
+      VdpAtlasScraper::HttpClient::Response.new(200, '<meta name="csrf-token" content="tok">', {})
+    end
+    stub_http.define_singleton_method(:post_json) do |_url, _payload, **_opts|
+      VdpAtlasScraper::HttpClient::Response.new(
+        200,
+        { "data" => { "teams" => { "nodes" => [{ "id" => "1" }] } } }.to_json,
+        {}
+      )
+    end
+
+    scraper = VdpAtlasScraper::Platforms::HackerOneExternal.new(http: stub_http)
+    err = assert_raises(RuntimeError) { scraper.scrape }
+    assert_includes err.message, "missing pageInfo"
+
+    stub_http.define_singleton_method(:post_json) do |_url, _payload, **_opts|
+      VdpAtlasScraper::HttpClient::Response.new(
+        200,
+        {
+          "data" => {
+            "teams" => {
+              "pageInfo" => { "hasNextPage" => true, "endCursor" => "same-cursor" },
+              "nodes" => [{ "id" => "1" }]
+            }
+          }
+        }.to_json,
+        {}
+      )
+    end
+    err2 = assert_raises(RuntimeError) { scraper.scrape }
+    assert_includes err2.message, "repeated cursor"
+  end
+
+  def test_hackerone_hosted_records_failed_id_on_graphql_error_or_missing_structured_scopes
+    calls = 0
+    stub_http = Object.new
+    stub_http.define_singleton_method(:get) do |_url, **_opts|
+      VdpAtlasScraper::HttpClient::Response.new(200, '<meta name="csrf-token" content="tok">', {})
+    end
+    stub_http.define_singleton_method(:post_json) do |_url, payload, **_opts|
+      calls += 1
+      q = payload["query"]
+      if q.include?("teams(")
+        VdpAtlasScraper::HttpClient::Response.new(
+          200,
+          {
+            "data" => {
+              "teams" => {
+                "pageInfo" => { "hasNextPage" => false, "endCursor" => nil },
+                "nodes" => [
+                  { "handle" => "errprog", "id" => "Z2lkOi8vaGFja2Vyb25lL1RlYW0vMTAx", "name" => "Err Prog", "submission_state" => "open", "state" => "public_mode", "offers_bounties" => false, "triage_active" => false },
+                  { "handle" => "noscope", "id" => "Z2lkOi8vaGFja2Vyb25lL1RlYW0vMTAy", "name" => "No Scope", "submission_state" => "open", "state" => "public_mode", "offers_bounties" => false, "triage_active" => false }
+                ]
+              }
+            }
+          }.to_json,
+          {}
+        )
+      elsif payload.dig("variables", "handle") == "errprog"
+        VdpAtlasScraper::HttpClient::Response.new(200, { "errors" => [{ "message" => "boom" }] }.to_json, {})
+      else
+        VdpAtlasScraper::HttpClient::Response.new(200, { "data" => { "team" => {} } }.to_json, {})
+      end
+    end
+
+    scraper = VdpAtlasScraper::Platforms::HackerOneHosted.new(http: stub_http)
+    programs = scraper.scrape
+    assert_equal [], programs
+    assert_equal %w[h1-hosted-101 h1-hosted-102], scraper.failed_ids.sort
+  end
+
+  def test_yeswehack_excludes_disabled_programs
+    ywh = VdpAtlasScraper::Platforms::YesWeHack.new
+    responses = {
+      "https://api.yeswehack.com/programs?page=1" => [
+        {
+          "items" => [
+            { "slug" => "disabled-prog", "title" => "Disabled", "disabled" => true, "bounty_reward_max" => 1000 },
+            { "slug" => "active-prog", "title" => "Active", "disabled" => false, "bounty_reward_min" => 100, "bounty_reward_max" => 2000, "managed" => true }
+          ],
+          "pagination" => { "results_per_page" => 50 }
+        }.to_json,
+        200
+      ],
+      "https://api.yeswehack.com/programs/active-prog" => [
+        {
+          "disabled" => false,
+          "scopes" => [{ "scope" => "https://active.example.fr" }],
+          "out_of_scope" => []
+        }.to_json,
+        200
+      ]
+    }
+    ywh.define_singleton_method(:fetch) do |url|
+      raise "should not fetch disabled program" if url.include?("disabled-prog")
+
+      responses.fetch(url)
+    end
+
+    programs = ywh.scrape
+    assert_equal 1, programs.length
+    assert_equal "ywh-active-prog", programs[0]["id"]
+    assert_equal "open", programs[0]["submission_state"]
+  end
+
+  def test_whitehub_records_failed_ids_and_distinguishes_paused_vs_closed
+    wh = VdpAtlasScraper::Platforms::WhiteHub.new
+    pages = {
+      "https://whitehub.net/programs" => ['<a href="/programs/good-prog">Good</a><a href="/programs/paused-prog">Paused</a><a href="/programs/closed-prog">Closed</a><a href="/programs/bad-prog">Bad</a>', 200],
+      "https://whitehub.net/en/programs" => ["", 200],
+      "https://whitehub.net/programs/good-prog" => ["<html><title>Good Prog | WhiteHub</title><body><p>1.000.000 VND</p></body></html>", 200],
+      "https://whitehub.net/en/programs/good-prog/targets" => ["<html><body></body></html>", 200],
+      "https://whitehub.net/programs/paused-prog" => ["<html><title>Paused Prog | WhiteHub</title><body><p>program paused</p><p>1.000.000 VND</p></body></html>", 200],
+      "https://whitehub.net/en/programs/paused-prog/targets" => ["<html><body></body></html>", 200],
+      "https://whitehub.net/programs/closed-prog" => ["<html><title>Closed Prog | WhiteHub</title><body><p>program closed</p></body></html>", 200],
+      "https://whitehub.net/programs/bad-prog" => ["Forbidden", 403]
+    }
+    wh.define_singleton_method(:fetch) { |url| pages.fetch(url) }
+
+    programs = wh.scrape
+    assert_equal ["wh-bad-prog"], wh.failed_ids
+    assert_equal 2, programs.length
+    assert_equal "open", programs.find { |p| p["id"] == "wh-good-prog" }["submission_state"]
+    assert_equal "paused", programs.find { |p| p["id"] == "wh-paused-prog" }["submission_state"]
+  end
+
+  def test_http_client_retry_after_and_redirect_security
+    client = VdpAtlasScraper::HttpClient.new(pacing: 0, max_retry_wait: 10)
+    resp_class = Struct.new(:code, :body) do
+      def [](k)
+        k.downcase == "retry-after" ? "2" : nil
+      end
+
+      def get_fields(_k)
+        nil
+      end
+
+      def each_header
+        {}.each
+      end
+    end
+
+    delay = client.send(:retry_delay, resp_class.new("429", ""), 1)
+    assert_equal 2.0, delay
+
+    too_long = Struct.new(:code, :body) do
+      def [](k)
+        k.downcase == "retry-after" ? "3600" : nil
+      end
+    end
+    assert_nil client.send(:retry_delay, too_long.new("429", ""), 1)
+
+    # HTTPS -> HTTP downgrade must raise
+    err = assert_raises(RuntimeError) do
+      client.send(:resolve_redirect_uri, URI.parse("https://example.com/a"), "http://example.com/b")
+    end
+    assert_includes err.message, "refusing HTTPS to HTTP redirect"
+
+    # Cross-origin redirect must strip sensitive headers
+    stripped = client.send(
+      :strip_sensitive_headers,
+      { "Authorization" => "Bearer x", "Cookie" => "a=b", "X-Csrf-Token" => "t", "Accept" => "application/json" }
+    )
+    assert_equal({ "Accept" => "application/json" }, stripped)
+  end
+
+  def test_bugcrowd_fallback_excludes_confirmed_dummies_and_forces_safe_harbor_unknown
+    bc = VdpAtlasScraper::Platforms::Bugcrowd.new
+    responses = {
+      "https://bugcrowd.com/engagements.json?category=bug_bounty&sort_by=promoted&sort_direction=desc&page=1" => [
+        {
+          "engagements" => [
+            { "name" => "Dyson Demo VDP Engagement", "briefUrl" => "/engagements/dyson-demo-vdp-engagement" },
+            { "name" => "Hidden Brief Prog", "briefUrl" => "/engagements/hidden-brief-prog" }
+          ]
+        }.to_json,
+        200
+      ],
+      "https://bugcrowd.com/engagements.json?category=bug_bounty&sort_by=promoted&sort_direction=desc&page=2" => [{ "engagements" => [] }.to_json, 200],
+      "https://bugcrowd.com/engagements.json?category=vdp&sort_by=promoted&sort_direction=desc&page=1" => [{ "engagements" => [] }.to_json, 200],
+      "https://bugcrowd.com/engagements/hidden-brief-prog" => ["Forbidden", 403]
+    }
+    bc.define_singleton_method(:fetch) do |url, _ctx|
+      raise "should not fetch demo engagement" if url.include?("dyson-demo-vdp-engagement")
+
+      responses.fetch(url)
+    end
+
+    programs = bc.scrape
+    assert_equal ["bc-hidden-brief-prog"], bc.failed_ids
+    assert_equal 1, programs.length
+    p1 = programs[0]
+    assert_equal "bc-hidden-brief-prog", p1["id"]
+    assert_equal "Hidden Brief Prog", p1["name"]
+    assert_equal "unknown", p1["safe_harbor"]
+    assert_nil p1["offers_bounties"]
+    assert_nil p1["scope_in_count"]
+    assert_nil p1["submission_state"]
   end
 end

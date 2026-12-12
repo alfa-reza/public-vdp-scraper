@@ -4,6 +4,7 @@
 require "optparse"
 require "json"
 require "fileutils"
+require "digest"
 require_relative "../lib/vdp_atlas_scraper"
 
 options = { platform: "all", out: ".", limit: 0 }
@@ -51,13 +52,20 @@ scrapers.each do |klass|
     "programs" => programs
   }
   path = File.join(options[:out], "#{klass.platform_name}.json")
-  File.write(path, JSON.pretty_generate(payload) + "\n")
+  json_text = JSON.pretty_generate(payload) + "\n"
+  File.write(path, json_text)
 
   failed_ids = scraper.respond_to?(:failed_ids) ? Array(scraper.failed_ids).uniq.sort : []
   enrichment_skipped = scraper.respond_to?(:enrichment_skipped) ? !!scraper.enrichment_skipped : false
+  limited = options[:limit].positive?
+  status = (failed_ids.empty? && !enrichment_skipped && !limited) ? "complete" : "partial"
   meta_payload = {
     "platform" => klass.platform_name,
-    "status" => (failed_ids.empty? && !enrichment_skipped) ? "complete" : "partial",
+    "status" => status,
+    "limited" => limited,
+    "synced_at" => synced_at,
+    "program_count" => programs.length,
+    "sha256" => Digest::SHA256.hexdigest(json_text),
     "failed_ids" => failed_ids,
     "enrichment_skipped" => enrichment_skipped
   }

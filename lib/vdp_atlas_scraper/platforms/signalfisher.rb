@@ -101,8 +101,8 @@ module VdpAtlasScraper
             reward_max: nil,
             reward_currency: nil,
             safe_harbor: "unknown",
-            scope_in_count: 0,
-            scope_out_count: 0,
+            scope_in_count: nil,
+            scope_out_count: nil,
             submission_state: "open",
             managed: false
           )
@@ -134,6 +134,8 @@ module VdpAtlasScraper
           return nil if end_time && end_time.utc < Time.now.utc
         end
 
+        return nil unless eng["state"] == 1
+
         id = eng["id"].to_s
         return nil if id.strip.empty?
 
@@ -151,8 +153,8 @@ module VdpAtlasScraper
           reward_max: nil,
           reward_currency: nil,
           safe_harbor: "unknown",
-          scope_in_count: 0,
-          scope_out_count: 0,
+          scope_in_count: nil,
+          scope_out_count: nil,
           submission_state: submission_state_of(eng["state"]),
           managed: true
         )

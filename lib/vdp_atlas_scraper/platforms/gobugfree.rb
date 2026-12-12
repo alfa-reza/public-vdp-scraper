@@ -81,24 +81,24 @@ module VdpAtlasScraper
       # Returns nil when the page is skipped (non-200, or unparseable).
       def fetch_program(url, today)
         body, status = fetch(url)
-        return nil unless status == 200
+        raise "gobugfree: fetch #{url}: status #{status}" unless status == 200
 
         map_program(body, url, today)
       end
 
-      # Parses server-rendered HTML text and maps it to a program,
-      # or nil when the page should be skipped (no title, no id).
+      # Parses server-rendered HTML text and maps it to a program.
       def map_program(html_str, url, today)
         # Title before " | " (read from raw HTML before tags are stripped).
         m = TITLE_RE.match(html_str.to_s)
         title = m ? html_unescape(m[1]).strip : ""
-        return nil if title.empty?
+        raise "gobugfree: missing title for #{url}" if title.empty?
 
         text = visible_text(html_str)
 
-        # Active state from visible text.
-        submission_state = "closed"
-        submission_state = "open" if ACTIVE_RE.match?(text)
+        # Active state from visible text; exclude closed programs.
+        return nil unless ACTIVE_RE.match?(text)
+
+        submission_state = "open"
 
         # Max bounty.
         reward_max = nil

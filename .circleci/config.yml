@@ -8,7 +8,7 @@ parameters:
 jobs:
   lint-and-test:
     docker:
-      - image: cimg/ruby:3.4
+      - image: cimg/ruby:3.4.6
     steps:
       - checkout
       - restore_cache:
@@ -35,12 +35,8 @@ jobs:
             python3 -m unittest discover -s test -p 'test_*.py' -v
 
   platform-sync:
-    parameters:
-      trigger_source:
-        type: string
-        default: "scheduled"
     docker:
-      - image: cimg/ruby:3.4
+      - image: cimg/ruby:3.4.6
     steps:
       - checkout
       - restore_cache:
@@ -59,9 +55,11 @@ jobs:
           no_output_timeout: 20m
           command: |
             mkdir -p /tmp/platforms-out
+            INTENTIONALLY_SKIPPED=""
             if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
-              echo "WARNING: FIRECRAWL_API_KEY is unset; skipping secuna, redstorm, and bugbountych paid enrichment."
+              echo "WARNING: FIRECRAWL_API_KEY is unset; intentionally skipping secuna and redstorm (and bugbountych paid enrichment)."
               PLATFORMS="hackerone-hosted hackerone-external bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt"
+              INTENTIONALLY_SKIPPED="redstorm secuna"
             else
               PLATFORMS="hackerone-hosted hackerone-external bugcrowd intigriti yeswehack immunefi bugbountych gobugfree whitehub bugbase hackenproof bugbop standoff365 issuehunt redstorm secuna"
             fi
@@ -73,16 +71,29 @@ jobs:
                 FAILED="$FAILED $p"
               fi
             done
-            echo "Failed platforms:${FAILED:- none}"
-            COUNT=$(find /tmp/platforms-out -maxdepth 1 -name '*.json' ! -name '*.meta.json' | wc -l)
-            if [ "$COUNT" -eq 0 ]; then
-              echo "ERROR: zero platforms succeeded."
-              exit 1
-            fi
+            python3 - <<'PY' "$FAILED" "$INTENTIONALLY_SKIPPED"
+            import json, pathlib, sys
+            failed = sys.argv[1].split()
+            skipped = sys.argv[2].split()
+            out_dir = pathlib.Path("/tmp/platforms-out")
+            complete, partial = [], []
+            for mfile in sorted(out_dir.glob("*.meta.json")):
+                meta = json.loads(mfile.read_text(encoding="utf-8"))
+                name = meta.get("platform", mfile.stem.removesuffix(".meta"))
+                if meta.get("status") == "complete":
+                    complete.append(name)
+                else:
+                    partial.append(name)
+            print(f"Scrape summary — complete ({len(complete)}): {', '.join(complete) or 'none'}")
+            print(f"Scrape summary — partial ({len(partial)}): {', '.join(partial) or 'none'}")
+            print(f"Scrape summary — intentionally skipped ({len(skipped)}): {', '.join(skipped) or 'none'}")
+            print(f"Scrape summary — failed ({len(failed)}): {', '.join(failed) or 'none'}")
+            if not complete and not partial:
+                print("ERROR: zero valid datasets produced.", file=sys.stderr)
+                sys.exit(1)
+            PY
       - run:
           name: Validate and sync to alfa-reza/vdp-atlas
-          environment:
-            SYNC_TRIGGER: << parameters.trigger_source >>
           command: python3 scripts/sync_to_atlas.py /tmp/platforms-out
 
 workflows:
@@ -101,11 +112,15 @@ workflows:
         - not:
             equal: [ schedule, << pipeline.trigger.type >> ]
     jobs:
+      - lint-and-test
       - platform-sync:
-          trigger_source: "manual"
+          requires:
+            - lint-and-test
   scheduled-platform-sync:
     when:
       equal: [ schedule, << pipeline.trigger.type >> ]
     jobs:
+      - lint-and-test
       - platform-sync:
-          trigger_source: "scheduled"
+          requires:
+            - lint-and-test

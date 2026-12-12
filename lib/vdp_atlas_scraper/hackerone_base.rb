@@ -44,24 +44,57 @@ module VdpAtlasScraper
       rescue JSON::ParserError => e
         raise "#{self.class.platform_name} graphql: #{e.message}"
       end
+      raise "#{self.class.platform_name} graphql: invalid response envelope" unless envelope.is_a?(Hash)
+
       errors = envelope["errors"]
       raise "#{self.class.platform_name} graphql errors: #{JSON.generate(errors)}" if errors && !errors.empty?
 
-      envelope["data"]
+      data = envelope["data"]
+      raise "#{self.class.platform_name} graphql: missing data object" unless data.is_a?(Hash)
+
+      data
+    end
+
+    def validate_connection_page!(node, seen_cursors:, context:)
+      raise "#{self.class.platform_name}: #{context}: missing connection object" unless node.is_a?(Hash)
+
+      nodes = node["nodes"]
+      raise "#{self.class.platform_name}: #{context}: missing nodes array" unless nodes.is_a?(Array)
+
+      page_info = node["pageInfo"]
+      raise "#{self.class.platform_name}: #{context}: missing pageInfo" unless page_info.is_a?(Hash)
+
+      has_next = page_info["hasNextPage"]
+      unless [true, false].include?(has_next)
+        raise "#{self.class.platform_name}: #{context}: invalid hasNextPage (#{has_next.inspect})"
+      end
+
+      return [nodes, nil] unless has_next
+
+      end_cursor = page_info["endCursor"]
+      cursor_str = end_cursor.is_a?(String) ? end_cursor.strip : ""
+      raise "#{self.class.platform_name}: #{context}: missing endCursor with hasNextPage=true" if cursor_str.empty?
+      raise "#{self.class.platform_name}: #{context}: repeated cursor #{cursor_str.inspect}" if seen_cursors[cursor_str]
+
+      seen_cursors[cursor_str] = true
+      [nodes, cursor_str]
     end
 
     def fetch_directory(query)
       teams = []
       after = nil
+      seen_cursors = {}
       loop do
         data = graphql(query, { "after" => after })
-        node = ((data || {})["teams"] || {})
-        teams.concat(node["nodes"] || [])
-        page_info = node["pageInfo"] || {}
-        end_cursor = page_info["endCursor"]
-        break if !page_info["hasNextPage"] || end_cursor.nil? || (!after.nil? && end_cursor == after)
+        nodes, next_cursor = validate_connection_page!(
+          data["teams"],
+          seen_cursors: seen_cursors,
+          context: "directory teams"
+        )
+        teams.concat(nodes)
+        break if next_cursor.nil?
 
-        after = end_cursor
+        after = next_cursor
       end
       teams.each_with_index.sort_by { |t, i| [numeric_gid(t["id"]), i] }.map(&:first)
     end

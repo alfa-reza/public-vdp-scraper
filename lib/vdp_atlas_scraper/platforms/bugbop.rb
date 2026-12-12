@@ -126,12 +126,8 @@ module VdpAtlasScraper
         raise ParseError, "missing program description block" if desc_html.nil? || desc_html.strip.empty?
 
         scope = parse_scope(desc_html)
-        unless scope[:has_in_section] && !scope[:in_items].empty?
-          raise ParseError, "missing structured in-scope assets"
-        end
-        if scope[:has_out_section] && scope[:out_items].empty?
-          raise ParseError, "out-of-scope section present without recognizable exclusions"
-        end
+        scope_in_count = scope[:has_in_section] && !scope[:in_items].empty? ? scope[:in_items].length : nil
+        scope_out_count = scope[:has_out_section] && !scope[:out_items].empty? ? scope[:out_items].length : nil
 
         domains = extract_scope_domains(scope[:in_items] + scope[:in_domain_hints])
 
@@ -141,11 +137,12 @@ module VdpAtlasScraper
           name: name,
           offers_bounties: offers_bounties,
           submission_state: submission_state,
-          scope_in_count: scope[:in_items].length,
-          scope_out_count: scope[:out_items].length
+          scope_in_count: scope_in_count,
+          scope_out_count: scope_out_count
         )
 
         Model.program(
+          preserve_nil: true,
           id: program_id(card[:uuid]),
           platform: self.class.platform_name,
           name: name,
@@ -159,8 +156,8 @@ module VdpAtlasScraper
           reward_max: reward_max,
           reward_currency: reward_currency,
           safe_harbor: "unknown",
-          scope_in_count: scope[:in_items].length,
-          scope_out_count: scope[:out_items].length,
+          scope_in_count: scope_in_count,
+          scope_out_count: scope_out_count,
           submission_state: submission_state,
           managed: false
         )
@@ -174,10 +171,10 @@ module VdpAtlasScraper
         unless %w[open paused closed invite_only].include?(fields[:submission_state])
           raise ParseError, "indeterminate submission_state"
         end
-        unless fields[:scope_in_count].is_a?(Integer) && fields[:scope_in_count].positive?
+        unless fields[:scope_in_count].nil? || (fields[:scope_in_count].is_a?(Integer) && fields[:scope_in_count] >= 0)
           raise ParseError, "indeterminate scope_in_count"
         end
-        return if fields[:scope_out_count].is_a?(Integer) && fields[:scope_out_count] >= 0
+        return if fields[:scope_out_count].nil? || (fields[:scope_out_count].is_a?(Integer) && fields[:scope_out_count] >= 0)
 
         raise ParseError, "indeterminate scope_out_count"
       end

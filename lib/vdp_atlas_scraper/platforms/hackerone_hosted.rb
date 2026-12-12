@@ -145,11 +145,21 @@ module VdpAtlasScraper
         in_scope = []
         out_scope = []
         seen = {}
+        seen_cursors = {}
         after = nil
         loop do
           data = graphql(PROGRAM_QUERY, { "handle" => handle, "after" => after })
-          node = (((data || {})["team"] || {})["structured_scopes"] || {})
-          (node["nodes"] || []).each do |n|
+          team = data["team"]
+          raise "#{self.class.platform_name}: structured_scopes(#{handle}): missing team" unless team.is_a?(Hash)
+
+          nodes, next_cursor = validate_connection_page!(
+            team["structured_scopes"],
+            seen_cursors: seen_cursors,
+            context: "structured_scopes(#{handle})"
+          )
+          nodes.each do |n|
+            next unless n.is_a?(Hash)
+
             target = n["asset_identifier"].to_s.strip
             type = n["asset_type"].to_s.downcase.strip
             next if target.empty? || type.empty?
@@ -165,11 +175,9 @@ module VdpAtlasScraper
               out_scope << asset
             end
           end
-          page_info = node["pageInfo"] || {}
-          end_cursor = page_info["endCursor"]
-          break if !page_info["hasNextPage"] || end_cursor.nil? || (!after.nil? && end_cursor == after)
+          break if next_cursor.nil?
 
-          after = end_cursor
+          after = next_cursor
         end
         sort_assets(in_scope)
         sort_assets(out_scope)

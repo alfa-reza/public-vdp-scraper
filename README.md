@@ -50,7 +50,7 @@ CLI options:
 - `-l`, `--limit N` — Maximum programs per platform, `0` for all (default: `0`)
 
 > [!IMPORTANT]
-> Use `--limit` for local testing only. Limited runs do not automatically mark `<platform>.meta.json` as `partial`, so outputs generated with `--limit` must not be used for production synchronization.
+> Use `--limit` for local testing only. Limited runs mark `<platform>.meta.json` with `"limited": true` and `"status": "partial"`, and are rejected by production synchronization.
 
 Optional environment variables are documented in [`.env.example`](.env.example).
 
@@ -63,7 +63,7 @@ Each successful scrape produces two files:
 | `<platform>.json` | Normalized program dataset |
 | `<platform>.meta.json` | Scrape integrity metadata used during synchronization |
 
-Datasets follow the VDP Atlas platform schema. Partial scrape metadata helps preserve existing records when individual program requests fail.
+Datasets follow the VDP Atlas platform schema. HackerOne is split into `hackerone-hosted` (open/paused programs hosted on HackerOne) and `hackerone-external` (external directory references without scope/reward verification). Unknown fields remain `null`, `safe_harbor` is uniformly `"unknown"`, and partial scrape metadata (`status`, `limited`, `sha256`, `failed_ids`) protects existing records during synchronization.
 
 ## Testing & CI
 

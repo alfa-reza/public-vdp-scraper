@@ -38,7 +38,6 @@ module VdpAtlasScraper
 
           scope_in = []
           targets = []
-          safe_harbor = "unknown"
           (p["assets"] || []).each do |a|
             next unless a.is_a?(Hash)
             next if a["url"].to_s.empty?
@@ -47,7 +46,6 @@ module VdpAtlasScraper
             t = "other" if t.empty?
             scope_in << Model.asset(a["url"].to_s, t)
             targets << a["url"].to_s
-            safe_harbor = "stated" if a["isSafeHarbor"]
           end
 
           website = nil
@@ -87,11 +85,11 @@ module VdpAtlasScraper
             reward_min: nil,
             reward_max: reward_max,
             reward_currency: currency,
-            safe_harbor: safe_harbor,
+            safe_harbor: "unknown",
             submission_state: state,
             managed: true,
             scope_in_count: scope_in.length,
-            scope_out_count: 0
+            scope_out_count: nil
           )
           break if limit.positive? && programs.length >= limit
         end
