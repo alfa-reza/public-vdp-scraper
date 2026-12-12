@@ -120,23 +120,31 @@ module VdpAtlasScraper
         in_lines = []
         out_lines = []
         mode = :none
+        scope_level = 0
 
         md.to_s.each_line do |raw_line|
           line = raw_line.strip
-          heading_text = line.sub(/\A\#{1,6}\s+/, "").gsub(/[*_`]/, "").strip
-          is_md_heading = line.match?(/\A\#{1,6}\s+/)
-          is_bold_heading = line.match?(/\A\*\*[^*]+\*\*\s*:?\s*\z/)
+          md_match = line.match(/\A(\#{1,6})\s+(.+)\z/)
+          is_bold_heading = !md_match && line.match?(/\A\*\*[^*]+\*\*\s*:?\s*\z/)
+          heading_text = (md_match ? md_match[2] : line).gsub(/[*_`]/, "").strip
+          level = md_match ? md_match[1].length : (is_bold_heading ? 99 : 0)
 
-          if is_md_heading || is_bold_heading || heading_text.match?(/\A(in[- ]?scope|out[- ]?of[- ]?scope|not in scope)\s*:?\s*\z/i)
+          if level.positive? || heading_text.match?(/\A(in[- ]?scope|out[- ]?of[- ]?scope|not in scope)\s*:?\s*\z/i)
+            effective_level = level.positive? ? level : 99
             case heading_text
             when /\A(out[- ]?of[- ]?scope|not in scope|excluded(?:\s+targets)?)\s*:?\z/i
               mode = :out
+              scope_level = effective_level
               next
             when /\A(in[- ]?scope|eligible\s+targets|scope|targets)\s*:?\z/i
               mode = :in
+              scope_level = effective_level
               next
             else
-              mode = :none if is_md_heading || is_bold_heading
+              if level.positive? && effective_level <= scope_level
+                mode = :none
+                scope_level = 0
+              end
             end
           end
 

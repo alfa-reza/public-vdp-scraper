@@ -108,6 +108,10 @@ module VdpAtlasScraper
           )
           break if limit.positive? && programs.length >= limit
         end
+        if programs.empty?
+          warn "bugbountych: firecrawl markdown did not match any bug bounty cards; preserving prior enriched records"
+          @enrichment_skipped = true
+        end
         programs
       rescue StandardError => e
         warn "bugbountych: firecrawl enrichment failed (#{e.class}: #{e.message}); preserving prior enriched records"

@@ -68,13 +68,33 @@ class TestSyncToAtlas(unittest.TestCase):
             staged.mkdir()
             dest.mkdir()
 
-            vdp = make_prog("bbch-vdp-1", offers_bounties=False)
+            vdp = make_prog(
+                "bbch-vdp-1",
+                offers_bounties=False,
+                url="https://app.signalfisher.com/public/engagement/list",
+            )
             vdp["platform"] = "bugbountych"
-            bb = make_prog("bbch-paid-1", offers_bounties=True, url="https://app.signalfisher.com/public/engagement/list")
+            expired_vdp = make_prog(
+                "bbch-expired-vdp",
+                offers_bounties=False,
+                url="https://app.signalfisher.com/public/engagement/list",
+            )
+            expired_vdp["platform"] = "bugbountych"
+            bb = make_prog(
+                "bbch-paid-1",
+                offers_bounties=True,
+                url="https://app.signalfisher.com/public/engagement/list",
+            )
             bb["platform"] = "bugbountych"
 
             (dest / "bugbountych.json").write_text(
-                json.dumps({"platform": "bugbountych", "synced_at": "2026-12-11", "programs": [bb, vdp]}),
+                json.dumps(
+                    {
+                        "platform": "bugbountych",
+                        "synced_at": "2026-12-11",
+                        "programs": [bb, expired_vdp, vdp],
+                    }
+                ),
                 encoding="utf-8",
             )
             vdp_new = dict(vdp)

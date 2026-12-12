@@ -25,6 +25,7 @@ class TestScraperRegressions < Minitest::Test
 
     assert_equal "apps.apple.com", VdpAtlasScraper::Country.raw_host_of("https://apps.apple.com/app/id123")
     assert_equal "github.com", VdpAtlasScraper::Country.raw_host_of("https://github.com/org/repo")
+    assert_equal "", VdpAtlasScraper::Country.raw_host_of("https://bugcrowd.com:443@other.example/example/brief")
   end
 
   def test_bugcrowd_absolute_brief_document_url
@@ -36,6 +37,33 @@ class TestScraperRegressions < Minitest::Test
     assert_raises(RuntimeError) do
       bc.send(:brief_document_url, "https://evil.example/brief")
     end
+    assert_raises(RuntimeError) do
+      bc.send(:brief_document_url, "https://bugcrowd.com:443@other.example/brief")
+    end
+  end
+
+  def test_bugcrowd_records_failed_id_when_fetch_program_returns_nil
+    bc = VdpAtlasScraper::Platforms::Bugcrowd.new
+    pages = {
+      "https://bugcrowd.com/engagements.json?category=bug_bounty&sort_by=promoted&sort_direction=desc&page=1" => [
+        { "engagements" => [{ "briefUrl" => "/engagements/forbidden-prog" }] }.to_json,
+        200
+      ],
+      "https://bugcrowd.com/engagements.json?category=bug_bounty&sort_by=promoted&sort_direction=desc&page=2" => [
+        { "engagements" => [] }.to_json,
+        200
+      ],
+      "https://bugcrowd.com/engagements.json?category=vdp&sort_by=promoted&sort_direction=desc&page=1" => [
+        { "engagements" => [] }.to_json,
+        200
+      ],
+      "https://bugcrowd.com/engagements/forbidden-prog" => ["Forbidden", 403]
+    }
+    bc.define_singleton_method(:fetch) { |url, _ctx = nil| pages.fetch(url) }
+
+    programs = bc.scrape
+    assert_equal [], programs
+    assert_equal ["bc-forbidden-prog"], bc.failed_ids
   end
 
   def test_whitehub_accepts_store_and_github_urls_and_parses_dotted_vnd
@@ -50,6 +78,12 @@ class TestScraperRegressions < Minitest::Test
 
     gh_asset = wh.send(:classify_target, "https://github.com/example/repo", "Source")
     assert_equal "https://github.com/example/repo", gh_asset["target"]
+
+    policy_assets = wh.send(:extract_assets_from_line, "Mobile: https://play.google.com/store/apps/details?id=vn.example.app and https://github.com/example/repo")
+    assert_equal(
+      ["https://play.google.com/store/apps/details?id=vn.example.app", "https://github.com/example/repo"],
+      policy_assets.map { |a| a["target"] }
+    )
 
     amt1, cur1, ok1 = wh.send(:reward_from_text, "Up to 1.500.000 VND")
     assert ok1
@@ -102,6 +136,7 @@ class TestScraperRegressions < Minitest::Test
       Reference: https://policy-ref.example.org
 
       ## In Scope
+      ### Websites
       app.example.com
 
       ## Out of Scope

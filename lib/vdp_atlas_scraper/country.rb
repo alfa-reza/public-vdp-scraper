@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "uri"
+
 module VdpAtlasScraper
   # Derives a program's country passively from its domains without forcing
   # weak or ambiguous matches: generic TLDs (.com, .io, .ai, etc.) and
@@ -88,8 +90,19 @@ module VdpAtlasScraper
       return "" if raw.empty?
 
       has_scheme = raw.match?(%r{\A[a-z][a-z0-9+.-]*://})
-      s = raw.sub(/\A\*\./, "").sub(%r{\A[a-z][a-z0-9+.-]*://}, "")
-      s = s.split("/").first.to_s.split(":").first.to_s.split("?").first.to_s
+      if has_scheme
+        begin
+          uri = URI.parse(raw)
+        rescue URI::InvalidURIError
+          return ""
+        end
+        return "" if uri.userinfo && !uri.userinfo.empty?
+
+        s = uri.host.to_s.downcase.sub(/\A\*\./, "")
+      else
+        s = raw.sub(/\A\*\./, "")
+        s = s.split("/").first.to_s.split(":").first.to_s.split("?").first.to_s
+      end
       return "" if s.empty? || !s.include?(".") || s.end_with?(".")
       return "" if IPV4_RE.match?(s) || s.include?("[") || s.include?("]")
       return "" if !has_scheme && ANDROID_PKG_RE.match?(s)

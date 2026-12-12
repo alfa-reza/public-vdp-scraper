@@ -1,7 +1,13 @@
 GEM
   remote: https://rubygems.org/
   specs:
+    drb (2.3.0)
     firecrawl-sdk (1.19.0)
+    minitest (6.1.0)
+      drb (~> 2.0)
+      prism (>= 1.5, < 3)
+    prism (2.3.0)
+    prism (2.3.0-x86_64-linux-gnu)
 
 PLATFORMS
   ruby
@@ -9,6 +15,7 @@ PLATFORMS
 
 DEPENDENCIES
   firecrawl-sdk
+  minitest
 
 RUBY VERSION
    ruby 3.4.6p54

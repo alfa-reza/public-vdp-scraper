@@ -474,7 +474,7 @@ module VdpAtlasScraper
         assets = []
         line.scan(URL_RE) do |u|
           cleaned = clean_url(u)
-          next if cleaned.empty? || host_of(cleaned).empty?
+          next if cleaned.empty? || Country.raw_host_of(cleaned).empty?
 
           assets = append_asset(assets, Model.asset(cleaned, "web"))
         end

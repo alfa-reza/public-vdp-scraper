@@ -84,10 +84,7 @@ def merge_preserved_records(new_doc: dict, old_progs: list, meta: dict) -> list:
         elif (
             platform == "bugbountych"
             and enrichment_skipped
-            and (
-                old_p.get("offers_bounties") is True
-                or old_p.get("program_url") == "https://app.signalfisher.com/public/engagement/list"
-            )
+            and old_p.get("offers_bounties") is True
         ):
             new_progs.append(old_p)
             new_by_id[pid] = old_p

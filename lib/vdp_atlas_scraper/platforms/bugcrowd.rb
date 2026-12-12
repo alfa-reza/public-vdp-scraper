@@ -66,7 +66,11 @@ module VdpAtlasScraper
                 warn "bugcrowd: skipping #{brief_url}: #{e.class}: #{e.message}"
                 next
               end
-              next if program.nil?
+              if program.nil?
+                @failed_ids << Model.slugify("bc-#{slug_of(brief_url)}")
+                warn "bugcrowd: skipping #{brief_url}: incomplete or forbidden (403/missing brief)"
+                next
+              end
 
               programs << program
               return programs if limit.positive? && programs.length >= limit
